@@ -39,7 +39,7 @@
     "@types/node": "^25.6.0",
     "@multi-indiegame/playlog-client": "^2.0.1",
     "prettier": "^3.8.3",
-    "rimraf": "^6.0.1",
+    "rimraf": "^6.1.5",
     "socket.io-client": "^4.8.3",
     "tsup": "^8.5.1",
     "typescript": "^6.0.3"
