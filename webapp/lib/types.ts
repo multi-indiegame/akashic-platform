@@ -236,6 +236,12 @@ export const BAN_IN_GAME_RATE_MAX_DEFAULT = 3;
  * サーバーの連打窓は確認後にしか効かないため、確認待ちはクライアントで押さえる
  */
 export const BAN_IN_GAME_CONFIRM_PENDING_MAX = 3;
+/**
+ * インスタンスストレージへの保存の連打上限。コンテンツから自動で叩けるため
+ * 視聴者単位で押さえる
+ */
+export const INSTANCE_STORAGE_SAVE_RATE_WINDOW_SECONDS_DEFAULT = 60;
+export const INSTANCE_STORAGE_SAVE_RATE_MAX_DEFAULT = 60;
 
 export const REPORT_DETAIL_MAX = 1000;
 export const CONTACT_BODY_MAX = 2000;
@@ -425,6 +431,7 @@ export const supportedExternalPlugins = [
     "send",
     "coe",
     "coeLimited",
+    "instanceStorageLimited",
     "playerBan",
     "scoreboard",
 ];

@@ -259,13 +259,8 @@ export default function HelpPage() {
                         </ListItem>
                         <ListItem disableGutters sx={{ display: "list-item" }}>
                             <code>environment.external</code>: "coe"、
-                            "coeLimited"、"playerBan" および "scoreboard"
-                            に対応。
-                            <br />
-                            <code>
-                                @akashic-extension/instance-storage
-                            </code>{" "}
-                            は機能しない点に注意してください。
+                            "coeLimited"、"instanceStorageLimited"、"playerBan"
+                            および "scoreboard" に対応。
                         </ListItem>
                         <ListItem disableGutters sx={{ display: "list-item" }}>
                             "playerBan"
@@ -328,6 +323,33 @@ export default function HelpPage() {
                                 }}
                             >
                                 @multi-indiegame/akashic-scoreboard
+                            </Button>
+                        </ListItem>
+                        <ListItem disableGutters sx={{ display: "list-item" }}>
+                            "instanceStorageLimited" は、BGM
+                            の有無などのゲームの設定をプレイヤーごとに保存するための拡張です。
+                            コンテンツに{" "}
+                            <code>@akashic-extension/instance-storage</code>{" "}
+                            を組み込むと利用できます。
+                            <br />
+                            値はゲームごと・プレイヤーごとに本サイトのサーバーへ保存されます。サインインしているプレイヤーは、別の端末からも同じ値を読み込めます。ゲストとして参加した場合は、同じブラウザでのみ読み込めます。
+                            <br />
+                            保存できるのは 1 ゲームあたり 1KB まで、呼び出しは 1
+                            回のプレイにつき 512
+                            回までです。ゲームを削除すると、保存された値も削除されます。値が消えることもあるため、値が無いときにも動くようにしてください。
+                            <br />
+                            <Button
+                                component={Link}
+                                endIcon={<OpenInNew />}
+                                href="https://akashic-games.github.io/shin-ichiba/multi/instance-storage.html"
+                                target="_blank"
+                                rel="noreferrer"
+                                sx={{
+                                    textTransform: "none",
+                                    color: theme.palette.primary.light,
+                                }}
+                            >
+                                @akashic-extension/instance-storage
                             </Button>
                         </ListItem>
                     </List>

@@ -161,7 +161,8 @@ services:
       && mc mb -p local/akashic-content || true
       && mc anonymous set public local/akashic-content
       && mc mb -p local/akashic-audit || true
-      && mc mb -p local/akashic-archive || true"
+      && mc mb -p local/akashic-archive || true
+      && mc mb -p local/akashic-instance-storage || true"
     networks:
       - apnet
 
@@ -303,6 +304,7 @@ services:
       S3_SECRET_KEY: minioadmin
       S3_AUDIT_BUCKET: akashic-audit
       S3_ARCHIVE_BUCKET: akashic-archive
+      S3_INSTANCE_STORAGE_BUCKET: akashic-instance-storage
       GUEST_ROOM_LIMIT: 5
       CLIENT_LOG_RATE_LIMIT_SECONDS: 30
       CLIENT_LOG_CACHE_MAX_ENTRIES: 1000
