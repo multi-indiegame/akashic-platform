@@ -1,5 +1,12 @@
 # @multi-indiegame/external-api
 
+## 1.0.3
+
+### Patch Changes
+
+- Updated dependencies [30a1db2]
+  - @multi-indiegame/persist-schema@1.29.1
+
 ## 1.0.2
 
 ### Patch Changes
