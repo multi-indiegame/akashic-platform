@@ -26,7 +26,7 @@ export const externalPluginInfos: Record<string, ExternalPluginInfo> = {
     },
     instanceStorageLimited: {
         description:
-            "端末・ブラウザに値を保存するプラグインです。(@akashic-extension/instance-storage)",
+            "ゲームの設定などをプレイヤーごとに保存するプラグインです。(@akashic-extension/instance-storage)",
         url: "https://akashic-games.github.io/shin-ichiba/multi/instance-storage.html",
     },
     namagameComment: {

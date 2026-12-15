@@ -271,12 +271,17 @@ export async function deleteContentDir(contentId: number) {
 
 /** コンテンツ配信用のバケットから、`prefix` 以下を丸ごと消す */
 export async function deleteS3Prefix(prefix: string) {
+    await deleteS3PrefixIn(getBucket(), `${s3KeyPrefix}${prefix}`);
+}
+
+/** `bucket` から、キーが `prefix` で始まるオブジェクトを丸ごと消す */
+export async function deleteS3PrefixIn(bucket: string, prefix: string) {
     let continuationToken: string | undefined;
     do {
         const res = await getS3Client().send(
             new ListObjectsV2Command({
-                Bucket: getBucket(),
-                Prefix: `${s3KeyPrefix}${prefix}`,
+                Bucket: bucket,
+                Prefix: prefix,
                 ContinuationToken: continuationToken,
             }),
         );
@@ -287,7 +292,7 @@ export async function deleteS3Prefix(prefix: string) {
         if (objects.length > 0) {
             await getS3Client().send(
                 new DeleteObjectsCommand({
-                    Bucket: getBucket(),
+                    Bucket: bucket,
                     Delete: {
                         Objects: objects,
                         Quiet: true,

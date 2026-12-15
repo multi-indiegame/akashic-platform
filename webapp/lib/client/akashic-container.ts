@@ -12,6 +12,10 @@ import {
     type PlayerBanBackend,
     PlayerBanPlugin,
 } from "@multi-indiegame/akashic-player-ban-plugin";
+import {
+    EXTERNAL_KEY as INSTANCE_STORAGE_EXTERNAL_KEY,
+    InstanceStoragePlugin,
+} from "@multi-indiegame/akashic-instance-storage-plugin";
 import { User } from "../types";
 import { destroyAkashicGameView } from "./akashic-gameview-destroyer";
 import { LogStore } from "./log-store";
@@ -22,6 +26,7 @@ import {
 } from "./akashic-plugins/coe-limited-plugin";
 import { CoePlugin } from "./akashic-plugins/coe-plugin";
 import { SendPlugin } from "./akashic-plugins/send-plugin";
+import { createInstanceStorageBackend } from "./instance-storage-backend";
 
 interface AkashicContainerCreateParameterObject {
     parent: HTMLDivElement;
@@ -88,6 +93,13 @@ export class AkashicContainer {
             view.registerExternalPlugin(
                 new PlayerBanPlugin(param.playerBanBackend),
             );
+            if (param.external.includes(INSTANCE_STORAGE_EXTERNAL_KEY)) {
+                view.registerExternalPlugin(
+                    new InstanceStoragePlugin({
+                        backend: createInstanceStorageBackend(param.contentId),
+                    }),
+                );
+            }
             const logStore = new LogStore(this._clientLogMaxEntries);
             const logHandler = new LogHandler(logStore);
             const content = this._createContent(param, logHandler);
