@@ -89,8 +89,8 @@ function TeamButton({
                 }}
                 sx={{ "& .MuiAvatar-root": { borderWidth: 1 } }}
             >
-                {team.members.map((member) => (
-                    <MemberAvatar key={member.playerId} member={member} />
+                {team.members.map((member, i) => (
+                    <MemberAvatar key={i} member={member} />
                 ))}
             </AvatarGroup>
         </ButtonBase>
@@ -103,9 +103,9 @@ function MemberList({ team }: { team: PlayTeamInfo }) {
             <Typography variant="subtitle2" sx={{ overflowWrap: "anywhere" }}>
                 {team.name}（{team.members.length}人）
             </Typography>
-            {team.members.map((member) => (
+            {team.members.map((member, i) => (
                 <Stack
-                    key={member.playerId}
+                    key={i}
                     direction="row"
                     spacing={1}
                     sx={{ alignItems: "center", overflowWrap: "anywhere" }}

@@ -376,9 +376,7 @@ export type PlayChatGetResponse =
     | { ok: false; reason: PlayChatGetErrorType };
 
 export interface PlayTeamMemberInfo {
-    /** in-game playerId */
-    playerId: string;
-    /** サインイン利用者の場合のみ設定される */
+    /** ユーザー名で参加しているサインイン利用者の場合のみ設定される */
     userId?: string;
     name: string;
     iconURL?: string;

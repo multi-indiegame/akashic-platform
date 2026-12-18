@@ -45,6 +45,9 @@ export async function findChatTeam(
  * 視聴者が参加しているチームだけを返す。
  *
  * WHY: ほかのチームの構成は、ゲームの中で隠されていることがある。
+ *
+ * ユーザー名は、ゲームで名前を使うと答えた人だけに付ける。匿名で遊んでいる人は、
+ * サインイン利用者の userId と同じ値である playerId も含めて返さない。
  */
 export async function fetchMyTeams(
     playId: number,
@@ -66,21 +69,28 @@ export async function fetchMyTeams(
         },
         select: {
             playerId: true,
+            nameConsent: true,
+            guestName: true,
             user: { select: { id: true, name: true, image: true } },
+            play: { select: { requireSignIn: true } },
         },
     });
-    const users = new Map(
-        participants.map(({ playerId, user }) => [playerId, user]),
+    // サインイン必須の部屋には、匿名での参加が無い
+    const named = new Map(
+        participants
+            .filter(
+                ({ nameConsent, play }) => nameConsent || play.requireSignIn,
+            )
+            .map((participant) => [participant.playerId, participant]),
     );
     return teams.map(({ teamId, name, members }) => ({
         teamId,
         name,
         members: members.map(({ playerId, name: declaredName }) => {
-            const user = users.get(playerId);
+            const { user, guestName } = named.get(playerId) ?? {};
             return {
-                playerId,
                 userId: user?.id,
-                name: user?.name ?? declaredName ?? GUEST_NAME,
+                name: user?.name ?? declaredName ?? guestName ?? GUEST_NAME,
                 iconURL: user?.image ?? undefined,
                 isSelf: playerId === viewerPlayerId,
             };
