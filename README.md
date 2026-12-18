@@ -28,6 +28,7 @@
       - `"send"`
       - [`"playerBan"`](https://github.com/multi-indiegame/akashic-player-ban)
       - [`"scoreboard"`](https://github.com/multi-indiegame/akashic-scoreboard)
+      - [`"team"`](https://github.com/multi-indiegame/akashic-team) ([チームの表示とチームチャット](./docs/team-chat.md))
       - `"instanceStorageLimited"` ([`@akashic-extension/instance-storage`](https://akashic-games.github.io/shin-ichiba/multi/instance-storage.html))
 
 ## 構成図
