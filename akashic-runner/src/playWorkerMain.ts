@@ -31,6 +31,7 @@ const runner = new ExecRunner(req, {
         post({ type: "playEnded", reason, origin }),
     logSink: { write: (line) => outbox.writeLog(line) },
     scoreSink: req.scoreboard ? outbox : undefined,
+    teamSink: req.team ? outbox : undefined,
 });
 
 port.on("message", (message: ToPlayWorker) => {

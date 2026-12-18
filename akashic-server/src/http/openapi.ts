@@ -587,6 +587,77 @@ export const openapi = {
                 },
             },
         },
+        "/internal/teams": {
+            post: {
+                summary:
+                    "[internal] Receive the current teams from akashic-runner (X-Akashic-Internal-Token = SERVER_RUNNER_API_TOKEN)",
+                description:
+                    "akashic-runner が投稿スクリプトから受け取ったチームの所属を送出する。 差分ではなくそのプレイの全チームが毎回送られ、 akashic-server は DB の内容を置き換える。 プレイが終了すると削除する。",
+                requestBody: {
+                    required: true,
+                    content: {
+                        "application/json": {
+                            schema: {
+                                $ref: "#/components/schemas/TeamUpdateRequest",
+                            },
+                        },
+                    },
+                },
+                responses: {
+                    "200": {
+                        description: "OK",
+                        content: {
+                            "application/json": {
+                                schema: {
+                                    $ref: "#/components/schemas/OkResponse",
+                                },
+                            },
+                        },
+                    },
+                    "400": {
+                        description: "Bad Request",
+                        content: {
+                            "application/json": {
+                                schema: {
+                                    $ref: "#/components/schemas/ErrorResponse",
+                                },
+                            },
+                        },
+                    },
+                    "401": {
+                        description: "Unauthorized",
+                        content: {
+                            "application/json": {
+                                schema: {
+                                    $ref: "#/components/schemas/ErrorResponse",
+                                },
+                            },
+                        },
+                    },
+                    "404": {
+                        description:
+                            "Not Found (unknown playId, the content does not declare team, or the play is already ending)",
+                        content: {
+                            "application/json": {
+                                schema: {
+                                    $ref: "#/components/schemas/ErrorResponse",
+                                },
+                            },
+                        },
+                    },
+                    "500": {
+                        description: "Internal Server Error",
+                        content: {
+                            "application/json": {
+                                schema: {
+                                    $ref: "#/components/schemas/ErrorResponse",
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
         "/internal/logs": {
             post: {
                 summary:
@@ -762,6 +833,11 @@ export const openapi = {
                         description:
                             "コンテンツが scoreboard を宣言しているか。 true のときだけ akashic-runner が投稿スクリプトに `g.game.external.scoreboard` を生やし、 記録を受け取る。",
                     },
+                    team: {
+                        type: "boolean",
+                        description:
+                            "コンテンツが team を宣言しているか。 true のときだけ akashic-runner が投稿スクリプトに `g.game.external.team` を生やし、 チームの所属を受け取る。",
+                    },
                 },
             },
             StartResponse: {
@@ -878,6 +954,50 @@ export const openapi = {
                     },
                     records: {
                         $ref: "#/components/schemas/ScoreboardRecords",
+                    },
+                },
+            },
+            TeamUpdateRequest: {
+                type: "object",
+                required: ["playId", "seq", "teams"],
+                properties: {
+                    playId: { type: "integer", format: "int32" },
+                    seq: {
+                        type: "integer",
+                        format: "int32",
+                        description:
+                            "プレイ内で単調に増える通し番号。 akashic-server は前回以下の番号を破棄する。",
+                    },
+                    teams: {
+                        type: "array",
+                        items: { $ref: "#/components/schemas/TeamState" },
+                    },
+                },
+            },
+            TeamState: {
+                type: "object",
+                required: ["teamId", "name", "members"],
+                properties: {
+                    teamId: { type: "string" },
+                    name: { type: "string" },
+                    members: {
+                        type: "array",
+                        description: "参加した順",
+                        items: {
+                            type: "object",
+                            required: ["playerId"],
+                            properties: {
+                                playerId: {
+                                    type: "string",
+                                    description: "in-game playerId",
+                                },
+                                name: {
+                                    type: "string",
+                                    description:
+                                        "投稿スクリプトが申告した表示名",
+                                },
+                            },
+                        },
                     },
                 },
             },

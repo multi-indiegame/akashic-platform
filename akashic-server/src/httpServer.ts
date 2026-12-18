@@ -6,11 +6,15 @@ import type {
     AssetRequest,
     PlayEndedRequest,
     ScoreboardUpdateRequest,
+    TeamUpdateRequest,
 } from "@multi-indiegame/runner-ipc-schema";
 import { RunnerManager } from "./runnerManager";
+import { isTeamStates } from "./team";
 
 // akashic-runner がバッファしうる量 (4MiB) に余裕をみた上限。
 const LOG_BATCH_LIMIT = "8mb";
+// akashic-runner の上限いっぱいのチーム構成 (約 350KB) に余裕をみた上限。
+const TEAM_UPDATE_LIMIT = "1mb";
 
 interface HttpServerParameterObject {
     manager: RunnerManager;
@@ -102,6 +106,39 @@ export class HttpServer {
                     runner.markLogDrained();
                 }
                 res.json({ ok: true });
+            },
+        );
+
+        app.post(
+            "/internal/teams",
+            this._authWith(this._serverRunnerApiToken),
+            express.json({ limit: TEAM_UPDATE_LIMIT }),
+            async (req, res) => {
+                const { playId, seq, teams } = (req.body ??
+                    {}) as Partial<TeamUpdateRequest>;
+                if (
+                    typeof playId !== "number" ||
+                    typeof seq !== "number" ||
+                    !isTeamStates(teams)
+                ) {
+                    res.status(400).json({ ok: false, reason: "BadRequest" });
+                    return;
+                }
+                const runner = this._manager.get(playId);
+                if (!runner || !runner.acceptsTeams()) {
+                    res.status(404).json({ ok: false, reason: "NotFound" });
+                    return;
+                }
+                try {
+                    await runner.updateTeams(teams, seq);
+                    res.json({ ok: true });
+                } catch (err) {
+                    console.warn("failed to save teams", { playId }, err);
+                    res.status(500).json({
+                        ok: false,
+                        reason: "InternalError",
+                    });
+                }
             },
         );
 
@@ -211,6 +248,7 @@ export class HttpServer {
                 requireSignIn,
                 chatEnabled,
                 scoreboard,
+                team,
             } = req.body;
             if (
                 !playName?.toString() ||
@@ -244,6 +282,7 @@ export class HttpServer {
                     requireSignIn: !!requireSignIn,
                     chatEnabled: !!chatEnabled,
                     scoreboard: !!scoreboard,
+                    team: !!team,
                     onDestroy: (playId) => this._manager.unregister(playId),
                 });
                 res.json({ playId });

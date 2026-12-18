@@ -7,6 +7,7 @@ import type {
     ScoreboardLimits as IpcScoreboardLimits,
     ScoreboardPatch,
     StartPlayRequest,
+    TeamState,
 } from "@multi-indiegame/runner-ipc-schema";
 import {
     AMFlowClient,
@@ -15,7 +16,9 @@ import {
 } from "@multi-indiegame/playlog-client";
 import { ScoreboardPlugin } from "@multi-indiegame/akashic-scoreboard-plugin";
 import type { ScoreboardLimits as PluginScoreboardLimits } from "@multi-indiegame/akashic-scoreboard-plugin";
+import { TeamPlugin } from "@multi-indiegame/akashic-team-plugin";
 import { type LogSink, playStorage } from "./logger";
+import { limitTeams } from "./teamLimits";
 
 /**
  * IPC で受け取った上限を、そのまま拡張ライブラリへ渡してよいか検める。
@@ -45,6 +48,10 @@ export interface ScoreSink {
     updatePlayer(playerId: string, patch: ScoreboardPatch): void;
 }
 
+export interface TeamSink {
+    updateTeams(teams: TeamState[]): void;
+}
+
 /** ExecRunner がプレイの外へ出すものの送り先 */
 export interface ExecHost {
     fetchAsset(
@@ -55,6 +62,8 @@ export interface ExecHost {
     logSink: LogSink;
     /** 記録を受け取るときだけ指定する */
     scoreSink?: ScoreSink;
+    /** チーム構成を受け取るときだけ指定する */
+    teamSink?: TeamSink;
 }
 
 export interface ExecResult {
@@ -126,10 +135,16 @@ export class ExecRunner {
      * 処理も通信も起きない。
      */
     _createExternalValue() {
-        const scoreSink = this._host.scoreSink;
-        if (!scoreSink) {
-            return {};
-        }
+        const { scoreSink, teamSink } = this._host;
+        return {
+            ...(scoreSink && {
+                scoreboard: this._createScoreboardExternal(scoreSink),
+            }),
+            ...(teamSink && { team: this._createTeamExternal(teamSink) }),
+        };
+    }
+
+    _createScoreboardExternal(scoreSink: ScoreSink) {
         const plugin = new ScoreboardPlugin({
             limits: this._param.scoreboard?.limits,
             backend: {
@@ -153,7 +168,26 @@ export class ExecRunner {
                 },
             },
         });
-        return { scoreboard: plugin.createExternal() };
+        return plugin.createExternal();
+    }
+
+    _createTeamExternal(teamSink: TeamSink) {
+        let warned = false;
+        const plugin = new TeamPlugin({
+            update: (teams) => {
+                const limited = limitTeams(teams);
+                if (limited.truncated && !warned) {
+                    // WHY: 投稿者が content-log で原因を調べられるようにする
+                    warned = true;
+                    console.warn(
+                        "チームの所属が上限を超えたため、一部を画面に表示しません",
+                        { playId: this._param.playId },
+                    );
+                }
+                teamSink.updateTeams(limited.teams);
+            },
+        });
+        return plugin.createExternal();
     }
 
     _openSession(playId: number, playToken: string) {

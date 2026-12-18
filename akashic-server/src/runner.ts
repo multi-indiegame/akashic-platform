@@ -3,10 +3,14 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Upload } from "@aws-sdk/lib-storage";
 import type { PlayEndReason } from "@multi-indiegame/amflow-client-event-schema";
 import { prisma } from "@multi-indiegame/persist-schema";
-import type { ScoreboardRecords } from "@multi-indiegame/runner-ipc-schema";
+import type {
+    ScoreboardRecords,
+    TeamState,
+} from "@multi-indiegame/runner-ipc-schema";
 import { reconcilePlay } from "@multi-indiegame/scoreboard-schema";
 import type { RunnerClient } from "./runnerClient";
 import { finalizeScoreRecords } from "./scoreboard";
+import { saveTeams } from "./team";
 import { playStorage } from "./logger";
 import { withPlayBaggage } from "./playBaggage";
 import { maskSecrets } from "./secretMasker";
@@ -54,6 +58,8 @@ export interface RunnerParameterObject {
     chatEnabled: boolean;
     /** コンテンツが scoreboard を宣言しているか。生やすかどうかを決める */
     scoreboard: boolean;
+    /** コンテンツが team を宣言しているか。生やすかどうかを決める */
+    team: boolean;
     onDestroy: (playId: number) => void;
 }
 
@@ -132,6 +138,7 @@ export class Runner {
                             maxPreservingTickSize:
                                 this._param.maxPreservingTickSize,
                             scoreboard: this._param.scoreboard ? {} : undefined,
+                            team: this._param.team,
                         });
                         this._startedAt = Date.now();
                         this._setTimer(Date.now() + PLAY_DURATION_MS);
@@ -218,6 +225,16 @@ export class Runner {
         }
         this._lastScoreSeq = seq;
         this._scoreRecords = records;
+    }
+
+    acceptsTeams() {
+        return this._playId != null && !this._ending && this._param.team;
+    }
+
+    async updateTeams(teams: TeamState[], seq: number) {
+        if (this._playId != null) {
+            await saveTeams(this._playId, teams, seq);
+        }
     }
 
     resolveAllowedAsset(url: string) {
@@ -403,6 +420,7 @@ export class Runner {
                     inviteHash: this._param.inviteHash,
                     requireSignIn: this._param.requireSignIn,
                     chatEnabled: this._param.chatEnabled,
+                    teamState: this._param.team ? { create: {} } : undefined,
                 },
             })
         ).id;
@@ -478,6 +496,14 @@ export class Runner {
         } catch (err) {
             console.warn(
                 `failed to delete play chat messages (playId = "${playId}")`,
+                err,
+            );
+        }
+        try {
+            await prisma.playTeamState.deleteMany({ where: { playId } });
+        } catch (err) {
+            console.warn(
+                `failed to delete play team state (playId = "${playId}")`,
                 err,
             );
         }

@@ -1,12 +1,15 @@
 import { isValidRecordKey } from "@multi-indiegame/akashic-scoreboard-plugin";
-import type { ScoreboardPatch } from "@multi-indiegame/runner-ipc-schema";
+import type {
+    ScoreboardPatch,
+    TeamState,
+} from "@multi-indiegame/runner-ipc-schema";
 import type { FromPlayWorker } from "./playWorkerMessage";
 
 export const OUTBOX_FLUSH_INTERVAL_MS = 200;
 const MAX_PENDING_LOG_BYTES = 1024 * 1024;
 
 /**
- * worker からメインスレッドへ送るログと記録をまとめて送る。
+ * worker からメインスレッドへ送るログ・記録・チーム構成をまとめて送る。
  *
  * WHY: postMessage には送り手を待たせる仕組みがない。ログや記録をループで出し続ける
  * ゲームが 1 件ずつ送ると、打ち切るまでの間にメインスレッドの受信キューが際限なく
@@ -20,6 +23,7 @@ export class PlayWorkerOutbox {
     _dropped = 0;
     _play?: ScoreboardPatch;
     _players = new Map<string, ScoreboardPatch>();
+    _teams?: TeamState[];
 
     constructor(post: (message: FromPlayWorker) => void) {
         this._post = post;
@@ -43,6 +47,10 @@ export class PlayWorkerOutbox {
         this._players.set(playerId, assign(this._players.get(playerId), patch));
     }
 
+    updateTeams(teams: TeamState[]) {
+        this._teams = teams;
+    }
+
     flush() {
         if (this._lines.length > 0 || this._dropped > 0) {
             this._post({
@@ -62,6 +70,10 @@ export class PlayWorkerOutbox {
             });
             this._play = undefined;
             this._players.clear();
+        }
+        if (this._teams) {
+            this._post({ type: "team", teams: this._teams });
+            this._teams = undefined;
         }
     }
 }
