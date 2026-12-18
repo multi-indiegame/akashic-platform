@@ -373,6 +373,35 @@ export type PlayChatGetResponse =
     | { ok: true; data: PlayChatMessageInfo[] }
     | { ok: false; reason: PlayChatGetErrorType };
 
+export interface PlayTeamMemberInfo {
+    /** in-game playerId */
+    playerId: string;
+    /** サインイン利用者の場合のみ設定される */
+    userId?: string;
+    name: string;
+    iconURL?: string;
+    isSelf: boolean;
+}
+
+export interface PlayTeamInfo {
+    teamId: string;
+    name: string;
+    /** 参加した順 */
+    members: PlayTeamMemberInfo[];
+}
+
+const playTeamsErrReasons = [
+    "InvalidParams",
+    "NotFound",
+    "Forbidden",
+    "InternalError",
+] as const;
+export type PlayTeamsErrorType = (typeof playTeamsErrReasons)[number];
+/** data は閲覧者が参加しているチームだけを含む */
+export type PlayTeamsResponse =
+    | { ok: true; data: PlayTeamInfo[] }
+    | { ok: false; reason: PlayTeamsErrorType };
+
 export const NOTIFICATION_LIMITS = 10;
 
 export interface NotificationInfo {
@@ -434,6 +463,7 @@ export const supportedExternalPlugins = [
     "instanceStorageLimited",
     "playerBan",
     "scoreboard",
+    "team",
 ];
 export const supportedAkashicVersions = ["3"];
 export const supportedAkashicModes: NicoliveSupportedModes[] = [

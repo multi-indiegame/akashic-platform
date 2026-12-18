@@ -91,6 +91,7 @@ import { CopyLinkBox, CopyStatusSnackbar } from "./copy-link-box";
 import { PlayChatProvider } from "./play-chat/play-chat-provider";
 import { PlayChatTicker } from "./play-chat/play-chat-ticker";
 import { PlayChatInput } from "./play-chat/play-chat-input";
+import { PlayTeamBar } from "./play-team-bar";
 
 const warnings = ["EVENT_ON_SKIPPING"] as const;
 type WarningType = (typeof warnings)[number];
@@ -979,6 +980,13 @@ export function PlayView({
                     }}
                 >
                     {chatEnabled && <PlayChatTicker />}
+                    {contentExternal.includes("team") && (
+                        <PlayTeamBar
+                            playId={playId}
+                            fullscreen={fullscreenOn}
+                            roundedTop={!chatEnabled}
+                        />
+                    )}
                     <Box
                         ref={gameAreaRef}
                         sx={{

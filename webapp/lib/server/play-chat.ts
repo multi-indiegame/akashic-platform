@@ -2,10 +2,7 @@ import { randomUUID } from "node:crypto";
 import { PutObjectCommand } from "@aws-sdk/client-s3";
 import { prisma } from "@multi-indiegame/persist-schema";
 import { getS3Client } from "./content-utils";
-import { getAuth } from "./auth";
-import { checkPlayAccess } from "./play-access-token";
-import { isBannedFromPlay } from "./ban";
-import { sessionViewerId } from "./viewer-identity";
+import { authorizePlayViewer, PlayViewerDenial } from "./play-viewer";
 
 const SHORT_WINDOW_SECONDS = parseInt(
     process.env.PLAY_CHAT_RATE_SHORT_WINDOW_SECONDS ?? "10",
@@ -23,65 +20,20 @@ export const PLAY_CHAT_FETCH_LIMIT = parseInt(
     process.env.PLAY_CHAT_FETCH_LIMIT ?? "200",
 );
 
-export type PlayChatDenial = "NotFound" | "Disabled" | "Forbidden";
+export type PlayChatDenial = PlayViewerDenial | "Disabled";
 
-/**
- * 部屋チャットの閲覧・投稿可否を判定する。入室審査を通ったことの証明は
- * 入室時に発行したアクセス Cookie で確認し、合言葉自体は受け取らない。
- */
-export async function authorizePlayChat(playId: number): Promise<
-    | {
-          ok: true;
-          user: NonNullable<Awaited<ReturnType<typeof getAuth>>>;
-          needsRenew: boolean;
-          gameMasterId: string;
-          gmUserId: string | null;
-          gameId: number;
-      }
+/** 部屋チャットの閲覧・投稿可否を判定する */
+export async function authorizePlayChat(
+    playId: number,
+): Promise<
+    | Extract<Awaited<ReturnType<typeof authorizePlayViewer>>, { ok: true }>
     | { ok: false; reason: PlayChatDenial }
 > {
-    const play = await prisma.play.findUnique({
-        where: { id: playId },
-        select: {
-            id: true,
-            isActive: true,
-            chatEnabled: true,
-            gameMasterId: true,
-            gmUserId: true,
-            content: { select: { gameId: true } },
-        },
-    });
-    if (!play) {
-        return { ok: false, reason: "NotFound" };
-    }
-    if (!play.chatEnabled) {
+    const auth = await authorizePlayViewer(playId);
+    if (auth.ok && !auth.chatEnabled) {
         return { ok: false, reason: "Disabled" };
     }
-    if (!play.isActive) {
-        return { ok: false, reason: "NotFound" };
-    }
-    const user = await getAuth();
-    if (!user) {
-        return { ok: false, reason: "Forbidden" };
-    }
-    const access = await checkPlayAccess(playId, sessionViewerId(user));
-    if (!access.ok) {
-        return { ok: false, reason: "Forbidden" };
-    }
-    // 入室ガードをすり抜けた古い Cookie でも投稿させない
-    if (
-        await isBannedFromPlay(user, { id: play.id, gmUserId: play.gmUserId })
-    ) {
-        return { ok: false, reason: "Forbidden" };
-    }
-    return {
-        ok: true,
-        user,
-        needsRenew: access.needsRenew,
-        gameMasterId: play.gameMasterId,
-        gmUserId: play.gmUserId,
-        gameId: play.content.gameId,
-    };
+    return auth;
 }
 
 type PlayChatWhere = {

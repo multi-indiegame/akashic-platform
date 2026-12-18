@@ -48,4 +48,9 @@ export const externalPluginInfos: Record<string, ExternalPluginInfo> = {
         description:
             "akashic export コマンドが出力時に自動で追加するものです。ゲームの開発者向けの公開機能ではありません。",
     },
+    team: {
+        description:
+            "ゲーム内のチームのメンバーをサービスの画面に表示するプラグインです。対応していない環境でも、ゲーム内のチームは動きます。(@multi-indiegame/akashic-team)",
+        url: "https://github.com/multi-indiegame/akashic-team",
+    },
 };
