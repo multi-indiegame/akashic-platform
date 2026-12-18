@@ -24,6 +24,7 @@ import { PlayChatMessageInfo } from "@/lib/types";
 import { usePlayChatContext } from "@/lib/client/usePlayChatContext";
 import { useMute } from "@/lib/client/useMute";
 import { PlayChatHistory } from "./play-chat-history";
+import { PlayChatTeamLabel } from "./play-chat-team-label";
 import { PlayChatToast } from "./play-chat-toast";
 import { TitleBadges } from "../title-badges";
 
@@ -88,6 +89,9 @@ const FlowingComment = memo(function FlowingComment({
                 },
             }}
         >
+            {item.message.teamName && (
+                <PlayChatTeamLabel name={item.message.teamName} />
+            )}
             {item.message.author.iconURL && (
                 <Avatar
                     src={item.message.author.iconURL}

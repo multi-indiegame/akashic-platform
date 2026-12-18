@@ -9,6 +9,38 @@ interface StoredTeam {
     members: { playerId: string; name?: string }[];
 }
 
+async function findMyStoredTeams(
+    playId: number,
+    viewerPlayerId: string,
+): Promise<StoredTeam[]> {
+    const state = await prisma.playTeamState.findUnique({
+        where: { playId },
+        select: { teams: true },
+    });
+    return ((state?.teams ?? []) as unknown as StoredTeam[]).filter(
+        ({ members }) =>
+            members.some(({ playerId }) => playerId === viewerPlayerId),
+    );
+}
+
+/** 発言の宛先にするチーム。視聴者が参加していなければ undefined */
+export async function findChatTeam(
+    playId: number,
+    teamId: string,
+    viewer: Pick<User, "authType" | "id">,
+) {
+    const team = (await findMyStoredTeams(playId, gamePlayerId(viewer))).find(
+        (team) => team.teamId === teamId,
+    );
+    return (
+        team && {
+            teamId,
+            name: team.name,
+            recipientPlayerIds: team.members.map(({ playerId }) => playerId),
+        }
+    );
+}
+
 /**
  * 視聴者が参加しているチームだけを返す。
  *
@@ -18,15 +50,8 @@ export async function fetchMyTeams(
     playId: number,
     viewer: Pick<User, "authType" | "id">,
 ): Promise<PlayTeamInfo[]> {
-    const state = await prisma.playTeamState.findUnique({
-        where: { playId },
-        select: { teams: true },
-    });
     const viewerPlayerId = gamePlayerId(viewer);
-    const teams = ((state?.teams ?? []) as unknown as StoredTeam[]).filter(
-        ({ members }) =>
-            members.some(({ playerId }) => playerId === viewerPlayerId),
-    );
+    const teams = await findMyStoredTeams(playId, viewerPlayerId);
     if (teams.length === 0) {
         return [];
     }

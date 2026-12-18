@@ -21,10 +21,12 @@ const fetcher = async (url: string) => {
 };
 
 /** 自分が参加しているチーム */
-export function usePlayTeams(playId: string) {
-    const { data, error } = useSWR(`/api/play/${playId}/teams/`, fetcher, {
-        refreshInterval: POLL_INTERVAL_MS,
-    });
+export function usePlayTeams(playId: string, enabled: boolean = true) {
+    const { data, error } = useSWR(
+        enabled ? `/api/play/${playId}/teams/` : null,
+        fetcher,
+        { refreshInterval: POLL_INTERVAL_MS },
+    );
     return {
         teams: data,
         error: error && !data ? (error as Error).message : undefined,

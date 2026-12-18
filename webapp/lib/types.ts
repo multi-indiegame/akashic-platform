@@ -356,6 +356,8 @@ export interface PlayChatMessageInfo {
     /** このゲームで投稿者が獲得した称号。最大 4 件 */
     titles?: TitleBadge[];
     body: string;
+    /** チーム宛ての場合のみ設定される。投稿時のチーム名 */
+    teamName?: string;
     createdAt: Date;
     /** サーバー側 (サインイン利用者) のミュート判定結果 */
     muted?: boolean;

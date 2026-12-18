@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { PutObjectCommand } from "@aws-sdk/client-s3";
-import { prisma } from "@multi-indiegame/persist-schema";
+import { Prisma, prisma } from "@multi-indiegame/persist-schema";
+import { User } from "../types";
 import { getS3Client } from "./content-utils";
+import { gamePlayerId } from "./game-player-id";
 import { authorizePlayViewer, PlayViewerDenial } from "./play-viewer";
 
 const SHORT_WINDOW_SECONDS = parseInt(
@@ -34,6 +36,36 @@ export async function authorizePlayChat(
         return { ok: false, reason: "Disabled" };
     }
     return auth;
+}
+
+/**
+ * 視聴者に見せてよい発言の条件。部屋チャットの発言を視聴者の操作で読み出す
+ * ときは、必ずこの条件を付ける。
+ *
+ * WHY: チーム宛ての発言は、投稿時のメンバーにだけ見せる。閲覧時の所属で決めると、
+ * 後から参加した人が、参加する前のやり取りを読めてしまう。
+ */
+export function visibleChatWhere(viewer: Pick<User, "authType" | "id">) {
+    return {
+        OR: [
+            { teamId: null },
+            { recipientPlayerIds: { has: gamePlayerId(viewer) } },
+        ],
+    } satisfies Prisma.PlayChatMessageWhereInput;
+}
+
+/** 入室中の部屋の発言で、自分に見せてよいものか */
+export async function canViewChatMessage(message: {
+    id: number;
+    playId: number;
+}) {
+    const auth = await authorizePlayChat(message.playId);
+    return (
+        auth.ok &&
+        (await prisma.playChatMessage.count({
+            where: { id: message.id, ...visibleChatWhere(auth.user) },
+        })) > 0
+    );
 }
 
 type PlayChatWhere = {
@@ -111,6 +143,8 @@ export interface PlayChatArchiveRecord {
     ip?: string;
     userAgent?: string;
     body: string;
+    /** チーム宛ての場合のみ設定される */
+    team?: { teamId: string; name: string; recipientPlayerIds: string[] };
     postedAt: Date;
 }
 

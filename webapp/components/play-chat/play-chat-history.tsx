@@ -21,6 +21,7 @@ import { UserInline } from "../user-inline";
 import { TitleBadges } from "../title-badges";
 import { MutedMessage } from "../muted-message";
 import { ModerationMenu, BanContext } from "../moderation-menu";
+import { PlayChatTeamLabel } from "./play-chat-team-label";
 
 const BOTTOM_THRESHOLD_PX = 24;
 
@@ -38,6 +39,9 @@ function HistoryBody({ message }: { message: PlayChatMessageInfo }) {
                     rowGap: 0.25,
                 }}
             >
+                {message.teamName && (
+                    <PlayChatTeamLabel name={message.teamName} />
+                )}
                 <UserInline
                     user={{
                         id: message.author.id,

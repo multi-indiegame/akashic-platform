@@ -933,6 +933,7 @@ export function PlayView({
         }
     }
 
+    const hasTeam = contentExternal.includes("team");
     const gameViewSizingSx = fullscreenOn
         ? {
               width: "100%",
@@ -980,7 +981,7 @@ export function PlayView({
                     }}
                 >
                     {chatEnabled && <PlayChatTicker />}
-                    {contentExternal.includes("team") && (
+                    {hasTeam && (
                         <PlayTeamBar
                             playId={playId}
                             fullscreen={fullscreenOn}
@@ -1118,7 +1119,7 @@ export function PlayView({
                             </>
                         )}
                     </Box>
-                    {chatEnabled && <PlayChatInput />}
+                    {chatEnabled && <PlayChatInput hasTeam={hasTeam} />}
                 </Box>
             </PlayChatProvider>
             <ClientLogDialog

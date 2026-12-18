@@ -9,6 +9,7 @@ import {
 import {
     authorizePlayChat,
     PLAY_CHAT_FETCH_LIMIT,
+    visibleChatWhere,
 } from "@/lib/server/play-chat";
 import { setPlayAccessCookie } from "@/lib/server/play-access-token";
 import {
@@ -32,6 +33,7 @@ type PlayChatRecord = {
     authorName: string;
     guestId: string | null;
     body: string;
+    teamName: string | null;
     createdAt: Date;
     author: { id: string; image: string | null } | null;
 };
@@ -57,6 +59,7 @@ function toInfo(
         },
         titles: message.author?.id ? titles.get(message.author.id) : undefined,
         body: message.body,
+        teamName: message.teamName ?? undefined,
         createdAt: message.createdAt,
         muted: isMuted(muteSet, subject) || undefined,
     };
@@ -89,6 +92,7 @@ export async function GET(
             where: {
                 playId,
                 ...(after != null ? { id: { gt: after } } : {}),
+                ...visibleChatWhere(auth.user),
             },
             orderBy: { id: "desc" },
             take: PLAY_CHAT_FETCH_LIMIT,
@@ -97,6 +101,7 @@ export async function GET(
                 authorName: true,
                 guestId: true,
                 body: true,
+                teamName: true,
                 createdAt: true,
                 author: {
                     select: {

@@ -254,13 +254,19 @@ model BoardMessage {
 }
 
 model PlayChatMessage {
-  id         Int      @id @default(autoincrement())
-  playId     Int
-  authorId   String?
-  authorName String
-  guestId    String?
-  body       String
-  createdAt  DateTime @default(now())
+  id                 Int      @id @default(autoincrement())
+  playId             Int
+  authorId           String?
+  authorName         String
+  guestId            String?
+  body               String
+  /// チーム宛ての場合のみ設定される
+  teamId             String?
+  /// 投稿時のチーム名
+  teamName           String?
+  /// チーム宛ての発言を読める in-game playerId。投稿時のメンバー
+  recipientPlayerIds String[] @default([])
+  createdAt          DateTime @default(now())
 
   play   Play  @relation(fields: [playId], references: [id], onDelete: Cascade)
   author User? @relation(fields: [authorId], references: [id], onDelete: SetNull)
