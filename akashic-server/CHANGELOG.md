@@ -1,5 +1,22 @@
 # CHANGELOG
 
+## 2.4.0
+
+### Minor Changes
+
+- a2d38c7: `@multi-indiegame/akashic-team` を使うゲームに対応した
+
+  - 参加しているチームの名前とメンバーを、ゲーム画面の上に表示する
+  - 部屋チャットで、参加しているチームのメンバーだけに発言できる。チーム宛ての発言は、発言した時点のメンバーにだけ表示する
+  - チームの所属は `PlayTeamState` に保存し、プレイが終了すると削除する
+
+### Patch Changes
+
+- Updated dependencies [a2d38c7]
+  - @multi-indiegame/runner-ipc-schema@1.2.0
+  - @multi-indiegame/persist-schema@1.30.0
+  - @multi-indiegame/scoreboard-schema@1.1.5
+
 ## 2.3.5
 
 ### Patch Changes

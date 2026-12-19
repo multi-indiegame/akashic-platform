@@ -1,6 +1,6 @@
 {
   "name": "@multi-indiegame/akashic-runner",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "private": true,
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -39,7 +39,7 @@
     "@multi-indiegame/akashic-scoreboard-plugin": "^1.0.0",
     "@multi-indiegame/akashic-team-plugin": "^1.0.0",
     "@multi-indiegame/playlog-client": "^2.0.1",
-    "@multi-indiegame/runner-ipc-schema": "^1.1.0",
+    "@multi-indiegame/runner-ipc-schema": "^1.2.0",
     "express": "^5.2.1"
   }
 }
