@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## 1.3.5
+
+### Patch Changes
+
+- Updated dependencies [a2d38c7]
+  - @multi-indiegame/persist-schema@1.30.0
+
 ## 1.3.4
 
 ### Patch Changes
