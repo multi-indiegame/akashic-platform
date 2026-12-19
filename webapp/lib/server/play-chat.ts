@@ -1,11 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { PutObjectCommand } from "@aws-sdk/client-s3";
-import { prisma } from "@multi-indiegame/persist-schema";
+import { Prisma, prisma } from "@multi-indiegame/persist-schema";
+import { User } from "../types";
 import { getS3Client } from "./content-utils";
-import { getAuth } from "./auth";
-import { checkPlayAccess } from "./play-access-token";
-import { isBannedFromPlay } from "./ban";
-import { sessionViewerId } from "./viewer-identity";
+import { gamePlayerId } from "./game-player-id";
+import { authorizePlayViewer, PlayViewerDenial } from "./play-viewer";
 
 const SHORT_WINDOW_SECONDS = parseInt(
     process.env.PLAY_CHAT_RATE_SHORT_WINDOW_SECONDS ?? "10",
@@ -23,65 +22,50 @@ export const PLAY_CHAT_FETCH_LIMIT = parseInt(
     process.env.PLAY_CHAT_FETCH_LIMIT ?? "200",
 );
 
-export type PlayChatDenial = "NotFound" | "Disabled" | "Forbidden";
+export type PlayChatDenial = PlayViewerDenial | "Disabled";
 
-/**
- * 部屋チャットの閲覧・投稿可否を判定する。入室審査を通ったことの証明は
- * 入室時に発行したアクセス Cookie で確認し、合言葉自体は受け取らない。
- */
-export async function authorizePlayChat(playId: number): Promise<
-    | {
-          ok: true;
-          user: NonNullable<Awaited<ReturnType<typeof getAuth>>>;
-          needsRenew: boolean;
-          gameMasterId: string;
-          gmUserId: string | null;
-          gameId: number;
-      }
+/** 部屋チャットの閲覧・投稿可否を判定する */
+export async function authorizePlayChat(
+    playId: number,
+): Promise<
+    | Extract<Awaited<ReturnType<typeof authorizePlayViewer>>, { ok: true }>
     | { ok: false; reason: PlayChatDenial }
 > {
-    const play = await prisma.play.findUnique({
-        where: { id: playId },
-        select: {
-            id: true,
-            isActive: true,
-            chatEnabled: true,
-            gameMasterId: true,
-            gmUserId: true,
-            content: { select: { gameId: true } },
-        },
-    });
-    if (!play) {
-        return { ok: false, reason: "NotFound" };
-    }
-    if (!play.chatEnabled) {
+    const auth = await authorizePlayViewer(playId);
+    if (auth.ok && !auth.chatEnabled) {
         return { ok: false, reason: "Disabled" };
     }
-    if (!play.isActive) {
-        return { ok: false, reason: "NotFound" };
-    }
-    const user = await getAuth();
-    if (!user) {
-        return { ok: false, reason: "Forbidden" };
-    }
-    const access = await checkPlayAccess(playId, sessionViewerId(user));
-    if (!access.ok) {
-        return { ok: false, reason: "Forbidden" };
-    }
-    // 入室ガードをすり抜けた古い Cookie でも投稿させない
-    if (
-        await isBannedFromPlay(user, { id: play.id, gmUserId: play.gmUserId })
-    ) {
-        return { ok: false, reason: "Forbidden" };
-    }
+    return auth;
+}
+
+/**
+ * 視聴者に見せてよい発言の条件。部屋チャットの発言を視聴者の操作で読み出す
+ * ときは、必ずこの条件を付ける。
+ *
+ * WHY: チーム宛ての発言は、投稿時のメンバーにだけ見せる。閲覧時の所属で決めると、
+ * 後から参加した人が、参加する前のやり取りを読めてしまう。
+ */
+export function visibleChatWhere(viewer: Pick<User, "authType" | "id">) {
     return {
-        ok: true,
-        user,
-        needsRenew: access.needsRenew,
-        gameMasterId: play.gameMasterId,
-        gmUserId: play.gmUserId,
-        gameId: play.content.gameId,
-    };
+        OR: [
+            { teamId: null },
+            { recipientPlayerIds: { has: gamePlayerId(viewer) } },
+        ],
+    } satisfies Prisma.PlayChatMessageWhereInput;
+}
+
+/** 入室中の部屋の発言で、自分に見せてよいものか */
+export async function canViewChatMessage(message: {
+    id: number;
+    playId: number;
+}) {
+    const auth = await authorizePlayChat(message.playId);
+    return (
+        auth.ok &&
+        (await prisma.playChatMessage.count({
+            where: { id: message.id, ...visibleChatWhere(auth.user) },
+        })) > 0
+    );
 }
 
 type PlayChatWhere = {
@@ -159,6 +143,8 @@ export interface PlayChatArchiveRecord {
     ip?: string;
     userAgent?: string;
     body: string;
+    /** チーム宛ての場合のみ設定される */
+    team?: { teamId: string; name: string; recipientPlayerIds: string[] };
     postedAt: Date;
 }
 

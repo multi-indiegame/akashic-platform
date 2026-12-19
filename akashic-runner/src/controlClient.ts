@@ -4,6 +4,7 @@ import type {
 } from "@multi-indiegame/runner-ipc-schema";
 import { LogSender } from "./logSender";
 import { ScoreSender } from "./scoreSender";
+import { TeamSender } from "./teamSender";
 
 export class ControlClient {
     _baseUrl: string;
@@ -44,6 +45,10 @@ export class ControlClient {
 
     openScoreSender(playId: number) {
         return new ScoreSender(this._baseUrl, this._token, playId);
+    }
+
+    openTeamSender(playId: number) {
+        return new TeamSender(this._baseUrl, this._token, playId);
     }
 
     async reportPlayEnded(payload: PlayEndedRequest) {

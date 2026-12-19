@@ -3,6 +3,7 @@ import type {
     PlayEndOrigin,
     ScoreboardPatch,
     StartPlayRequest,
+    TeamState,
 } from "@multi-indiegame/runner-ipc-schema";
 import type { ExecResult } from "./execRunner";
 
@@ -24,6 +25,7 @@ export type FromPlayWorker =
           play?: ScoreboardPatch;
           players: [playerId: string, patch: ScoreboardPatch][];
       }
+    | { type: "team"; teams: TeamState[] }
     | { type: "playEnded"; reason: PlayEndReason; origin: PlayEndOrigin };
 
 /** メインスレッドから worker へ */

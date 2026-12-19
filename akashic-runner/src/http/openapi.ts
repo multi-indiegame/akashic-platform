@@ -148,6 +148,11 @@ export const openapi = {
                     scoreboard: {
                         $ref: "#/components/schemas/ScoreboardParameters",
                     },
+                    team: {
+                        type: "boolean",
+                        description:
+                            "チームの所属を受け取るか。 true のときだけ akashic-runner が投稿スクリプトに `g.game.external.team` を生やす。",
+                    },
                 },
             },
             ScoreboardParameters: {

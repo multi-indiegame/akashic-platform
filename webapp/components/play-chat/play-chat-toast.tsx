@@ -142,6 +142,7 @@ export function PlayChatToast({
                     <Stack spacing={0.25}>
                         <Typography variant="subtitle2" noWrap>
                             {toast.author.name}
+                            {toast.teamName && `（${toast.teamName}宛て）`}
                         </Typography>
                         <Typography variant="body2" noWrap>
                             {toast.body}

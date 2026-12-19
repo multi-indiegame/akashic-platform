@@ -14,6 +14,7 @@ import { BAN_LIMIT, BanScope, buildBanLabel, countGmBans } from "./ban";
 import { archiveBanRequest } from "./ban-audit";
 import { applyBanChange } from "./ban-broadcast";
 import { gamePlayerId, resolveGamePlayer } from "./game-player-id";
+import { visibleChatWhere } from "./play-chat";
 import { playOwnerCookieName } from "./play-owner-token";
 import { roomOwnerViewer, verifyRoomOwner } from "./viewer-identity";
 
@@ -26,8 +27,7 @@ const RATE_MAX = parseInt(
 );
 
 export type InGameBanResponse =
-    | { ok: true; label: string }
-    | { ok: false; reason: BanResultReason };
+    { ok: true; label: string } | { ok: false; reason: BanResultReason };
 
 /**
  * 部屋単位の連打窓。
@@ -118,6 +118,7 @@ async function authorize(playId: number, targetPlayerId: string) {
 /** 解除 UI で相手を判別するための表示名。コンテンツから渡された名前は使わない */
 async function buildLabel(
     playId: number,
+    owner: Pick<User, "authType" | "id">,
     target: Pick<User, "authType" | "id">,
 ) {
     if (target.authType === "oauth") {
@@ -130,10 +131,14 @@ async function buildLabel(
         }
     }
     const message = await prisma.playChatMessage.findFirst({
-        where:
-            target.authType === "oauth"
-                ? { playId, authorId: target.id }
-                : { playId, guestId: target.id },
+        where: {
+            playId,
+            ...(target.authType === "oauth"
+                ? { authorId: target.id }
+                : { guestId: target.id }),
+            // 部屋主でも、参加していないチーム宛ての発言は読めない
+            ...visibleChatWhere(owner),
+        },
         orderBy: { id: "desc" },
         select: { authorName: true },
     });
@@ -192,7 +197,7 @@ export async function banPlayerInGameAction(
         return { ok: false, reason: "LimitExceeded" };
     }
 
-    const label = await buildLabel(playId, target);
+    const label = await buildLabel(playId, user, target);
     try {
         await archive({
             playId,

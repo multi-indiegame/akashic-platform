@@ -8,6 +8,7 @@ import {
     authorizePlayChat,
     checkPlayChatRateLimit,
 } from "./play-chat";
+import { findChatTeam } from "./play-team";
 
 export type PlayChatFormState = {
     ok: boolean;
@@ -32,6 +33,7 @@ export async function postPlayChatAction(
     const playId = parseInt(formData.get("playId")?.toString() ?? "");
     const body = formData.get("body")?.toString().trim();
     const requestedName = formData.get("authorName")?.toString().trim();
+    const teamId = formData.get("teamId")?.toString();
 
     if (
         !Number.isSafeInteger(playId) ||
@@ -63,6 +65,13 @@ export async function postPlayChatAction(
     const authorName =
         user.authType === "oauth" ? user.name : requestedName || GUEST_NAME;
 
+    const team = teamId ? await findChatTeam(playId, teamId, user) : undefined;
+    if (teamId && !team) {
+        return failure(
+            "参加していないチームには投稿できません。送信先を選び直してください。",
+        );
+    }
+
     const rateLimit = await checkPlayChatRateLimit(playId, {
         userId: authorId,
         guestId,
@@ -85,6 +94,7 @@ export async function postPlayChatAction(
                 undefined,
             userAgent: requestHeaders.get("user-agent") ?? undefined,
             body,
+            team,
             postedAt: new Date(),
         });
     } catch (err) {
@@ -101,6 +111,9 @@ export async function postPlayChatAction(
             authorName,
             guestId,
             body,
+            teamId: team?.teamId,
+            teamName: team?.name,
+            recipientPlayerIds: team?.recipientPlayerIds,
         },
     });
 

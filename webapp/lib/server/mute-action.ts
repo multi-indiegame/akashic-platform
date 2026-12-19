@@ -3,7 +3,7 @@
 import { prisma } from "@multi-indiegame/persist-schema";
 import { getAuth } from "./auth";
 import { buildLabelSnapshot, countMutes, MUTE_LIMIT } from "./mute";
-import { authorizePlayChat } from "./play-chat";
+import { canViewChatMessage } from "./play-chat";
 import {
     decodeSubjectToken,
     guestSubjectKey,
@@ -66,12 +66,13 @@ async function findMessage(source: string, messageId: number) {
 type FoundMessage = NonNullable<Awaited<ReturnType<typeof findMessage>>>;
 
 /**
- * 部屋チャットの発言をミュート対象にする前に、その部屋の閲覧権を確認する。
- * 確認を省くと、連番の messageId を推測するだけで、合言葉つき限定部屋の
- * 発言者名・本文冒頭を labelSnapshot 経由で抜き取れてしまう。
+ * 部屋チャットの発言をミュート対象にする前に、その発言の閲覧権を確認する。
+ * 確認を省くと、連番の messageId を推測するだけで、合言葉つき限定部屋や
+ * ほかのチーム宛ての発言者名・本文冒頭を labelSnapshot 経由で抜き取れてしまう。
  */
 async function canAccessMessage(
     source: string,
+    messageId: number,
     message: FoundMessage,
 ): Promise<boolean> {
     if (source !== "chat") {
@@ -81,7 +82,7 @@ async function canAccessMessage(
     if (playId == null) {
         return false;
     }
-    return (await authorizePlayChat(playId)).ok;
+    return await canViewChatMessage({ id: messageId, playId });
 }
 
 /**
@@ -107,7 +108,7 @@ export async function muteAuthorAction(
     if (!message) {
         return failure("対象の投稿が見つかりませんでした。");
     }
-    if (!(await canAccessMessage(source, message))) {
+    if (!(await canAccessMessage(source, messageId, message))) {
         return failure("対象の投稿が見つかりませんでした。");
     }
     if (!message.authorId && !message.guestId) {

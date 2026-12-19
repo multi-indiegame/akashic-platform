@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import { useFormStatus } from "react-dom";
 import {
     alpha,
@@ -10,6 +10,7 @@ import {
     CircularProgress,
     Container,
     IconButton,
+    MenuItem,
     Stack,
     TextField,
     Tooltip,
@@ -21,6 +22,7 @@ import { PLAY_CHAT_BODY_MAX, PLAY_CHAT_NAME_MAX } from "@/lib/types";
 import { useAuth } from "@/lib/client/useAuth";
 import { STORAGE_KEYS, useLocalStorage } from "@/lib/client/useLocalStorage";
 import { usePlayChatContext } from "@/lib/client/usePlayChatContext";
+import { usePlayTeams } from "@/lib/client/usePlayTeams";
 import {
     PlayChatFormState,
     postPlayChatAction,
@@ -101,11 +103,77 @@ function CollapseTab({
     );
 }
 
-export function PlayChatInput() {
+type Destination = { teamId: string; name: string };
+
+/**
+ * 送信先を選ぶ欄。
+ *
+ * WHY: 選んでいるチームから抜けても、送信先を全体へ戻さない。書きかけの
+ * チーム宛ての内容が、全員に送られてしまう。
+ */
+function DestinationSelect({
+    teams,
+    value,
+    onChange,
+}: {
+    teams: Destination[];
+    value?: Destination;
+    onChange: (next?: Destination) => void;
+}) {
+    const containerRef = useRef<HTMLDivElement>(null);
+    const left =
+        value && !teams.some(({ teamId }) => teamId === value.teamId)
+            ? value
+            : undefined;
+    return (
+        <TextField
+            ref={containerRef}
+            select
+            size="small"
+            value={value?.teamId ?? ""}
+            onChange={(e) =>
+                onChange(teams.find(({ teamId }) => teamId === e.target.value))
+            }
+            error={!!left}
+            slotProps={{
+                htmlInput: { "aria-label": "送信先" },
+                select: {
+                    displayEmpty: true,
+                    // ネイティブ全画面では、全画面要素の外に描画すると見えない
+                    MenuProps: {
+                        container: () => containerRef.current,
+                        disableScrollLock: true,
+                    },
+                },
+            }}
+            sx={{ width: { xs: 88, sm: 140 }, flexShrink: 0 }}
+        >
+            <MenuItem value="">全体</MenuItem>
+            {teams.map(({ teamId, name }) => (
+                <MenuItem key={teamId} value={teamId}>
+                    {name}
+                </MenuItem>
+            ))}
+            {left && (
+                <MenuItem value={left.teamId} disabled>
+                    不参加：{left.name}
+                </MenuItem>
+            )}
+        </TextField>
+    );
+}
+
+export function PlayChatInput({ hasTeam }: { hasTeam: boolean }) {
     const theme = useTheme();
     const [user] = useAuth();
     const { playId, fullscreen, refresh, playerName, setPlayerName } =
         usePlayChatContext();
+    const { teams = [] } = usePlayTeams(playId, hasTeam);
+    const [destination, setDestination] = useState<Destination>();
+    const showsDestination = teams.length > 0 || !!destination;
+    const teamName =
+        teams.find(({ teamId }) => teamId === destination?.teamId)?.name ??
+        destination?.name;
     const [body, setBody] = useState("");
     const [collapsed, setCollapsed] = useLocalStorage(
         STORAGE_KEYS.PLAY_CHAT_INPUT_COLLAPSED,
@@ -172,12 +240,20 @@ export function PlayChatInput() {
                     sx={{ alignItems: "center" }}
                 >
                     <input type="hidden" name="playId" value={playId} />
+                    <input
+                        type="hidden"
+                        name="teamId"
+                        value={destination?.teamId ?? ""}
+                    />
                     {isOAuth ? (
                         <Box
                             sx={{
                                 flexShrink: 0,
                                 whiteSpace: "nowrap",
-                                maxWidth: { xs: 96, sm: 160 },
+                                maxWidth: {
+                                    xs: showsDestination ? 56 : 96,
+                                    sm: 160,
+                                },
                                 overflow: "hidden",
                             }}
                         >
@@ -196,14 +272,29 @@ export function PlayChatInput() {
                             slotProps={{
                                 htmlInput: { maxLength: PLAY_CHAT_NAME_MAX },
                             }}
-                            sx={{ width: { xs: 96, sm: 140 }, flexShrink: 0 }}
+                            sx={{
+                                width: {
+                                    xs: showsDestination ? 72 : 96,
+                                    sm: 140,
+                                },
+                                flexShrink: 0,
+                            }}
+                        />
+                    )}
+                    {showsDestination && (
+                        <DestinationSelect
+                            teams={teams}
+                            value={destination}
+                            onChange={setDestination}
                         />
                     )}
                     <TextField
                         size="small"
                         fullWidth
                         name="body"
-                        placeholder="コメントを入力"
+                        placeholder={
+                            teamName ? `${teamName}に送信` : "コメントを入力"
+                        }
                         value={body}
                         onChange={(e) => setBody(e.target.value)}
                         slotProps={{

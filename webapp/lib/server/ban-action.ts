@@ -13,6 +13,7 @@ import {
     verifyRoomOwner,
 } from "./viewer-identity";
 import { playOwnerCookieName } from "./play-owner-token";
+import { visibleChatWhere } from "./play-chat";
 
 export type BanFormState = {
     ok: boolean;
@@ -64,17 +65,17 @@ export async function banFromChatAction(
         return failure("この部屋の部屋主のみがBANできます。");
     }
 
-    const message = await prisma.playChatMessage.findUnique({
-        where: { id: messageId },
+    // 部屋主でも、参加していないチーム宛ての発言は読めない
+    const message = await prisma.playChatMessage.findFirst({
+        where: { id: messageId, playId, ...visibleChatWhere(user) },
         select: {
-            playId: true,
             authorId: true,
             authorName: true,
             guestId: true,
             body: true,
         },
     });
-    if (!message || message.playId !== playId) {
+    if (!message) {
         return failure("対象の発言が見つかりませんでした。");
     }
     if (!message.authorId && !message.guestId) {

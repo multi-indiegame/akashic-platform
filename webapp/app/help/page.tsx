@@ -259,8 +259,8 @@ export default function HelpPage() {
                         </ListItem>
                         <ListItem disableGutters sx={{ display: "list-item" }}>
                             <code>environment.external</code>: "coe"、
-                            "coeLimited"、"instanceStorageLimited"、"playerBan"
-                            および "scoreboard" に対応。
+                            "coeLimited"、"instanceStorageLimited"、"playerBan"、"scoreboard"
+                            および "team" に対応。
                         </ListItem>
                         <ListItem disableGutters sx={{ display: "list-item" }}>
                             "playerBan"
@@ -323,6 +323,45 @@ export default function HelpPage() {
                                 }}
                             >
                                 @multi-indiegame/akashic-scoreboard
+                            </Button>
+                        </ListItem>
+                        <ListItem disableGutters sx={{ display: "list-item" }}>
+                            "team"
+                            は、プレイヤーがゲーム内のチームに参加・脱退するための拡張です。
+                            コンテンツに{" "}
+                            <code>@multi-indiegame/akashic-team</code>{" "}
+                            を組み込むと利用できます。
+                            <br />
+                            本サイトでは、参加しているチームの名前とメンバーをゲーム画面の上に表示します。部屋チャットでは、参加しているチームのメンバーだけに発言できます。
+                            <br />
+                            チャットを無効にした部屋では、チーム宛ての発言も使えません。チャットがなくても遊べるように作ってください。
+                            <br />
+                            <Button
+                                component={Link}
+                                endIcon={<OpenInNew />}
+                                href="https://github.com/multi-indiegame/akashic-team"
+                                target="_blank"
+                                rel="noreferrer"
+                                sx={{
+                                    textTransform: "none",
+                                    color: theme.palette.primary.light,
+                                }}
+                            >
+                                @multi-indiegame/akashic-team
+                            </Button>
+                            <br />
+                            <Button
+                                component={Link}
+                                endIcon={<OpenInNew />}
+                                href="https://github.com/multi-indiegame/akashic-platform/blob/main/docs/team-chat.md"
+                                target="_blank"
+                                rel="noreferrer"
+                                sx={{
+                                    textTransform: "none",
+                                    color: theme.palette.primary.light,
+                                }}
+                            >
+                                チームの表示とチームチャット
                             </Button>
                         </ListItem>
                         <ListItem disableGutters sx={{ display: "list-item" }}>

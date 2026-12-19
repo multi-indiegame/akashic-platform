@@ -48,6 +48,31 @@ export interface ScoreboardUpdateRequest {
     records: ScoreboardRecords;
 }
 
+export interface TeamMemberState {
+    /** in-game playerId。コンテンツが渡した値で、実在するとは限らない */
+    playerId: string;
+    /** コンテンツが申告した表示名 */
+    name?: string;
+}
+
+export interface TeamState {
+    teamId: string;
+    name: string;
+    /** 参加した順 */
+    members: TeamMemberState[];
+}
+
+/**
+ * akashic-runner が akashic-server に対して送信するチーム構成の更新要求。
+ */
+export interface TeamUpdateRequest {
+    playId: number;
+    /** 単調に増える通し番号。server は前回以下を捨てる */
+    seq: number;
+    /** そのプレイの全チーム。server は受け取った内容で置き換える */
+    teams: TeamState[];
+}
+
 /**
  * akashic-server が akashic-runner に対して送信するプレイ実行開始要求。
  */
@@ -66,6 +91,10 @@ export interface StartPlayRequest {
      * 生やさないので、コンテンツ側の `isSupported()` は false になる。
      */
     scoreboard?: ScoreboardParameters;
+    /**
+     * チームの所属を受け取るか。省略すると `g.game.external.team` を生やさない。
+     */
+    team?: boolean;
 }
 
 /**

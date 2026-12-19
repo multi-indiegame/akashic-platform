@@ -16,6 +16,7 @@ import type {
     ToPlayWorker,
 } from "./playWorkerMessage";
 import type { ScoreSender } from "./scoreSender";
+import type { TeamSender } from "./teamSender";
 
 const CHECK_INTERVAL_MS = 1000;
 // WHY: 停止の中で worker がするのはゲームと storage との接続を閉じることだけ。
@@ -47,6 +48,7 @@ export class PlayWorker {
     _worker?: Worker;
     _logSender: LogSender;
     _scoreSender?: ScoreSender;
+    _teamSender?: TeamSender;
     _lastBeatAt = 0;
     _checkTimer?: NodeJS.Timeout;
     _checkingMemory = false;
@@ -59,6 +61,9 @@ export class PlayWorker {
         this._logSender = param.control.openLogSender(param.req.playId);
         if (param.req.scoreboard) {
             this._scoreSender = param.control.openScoreSender(param.req.playId);
+        }
+        if (param.req.team) {
+            this._teamSender = param.control.openTeamSender(param.req.playId);
         }
     }
 
@@ -178,6 +183,9 @@ export class PlayWorker {
                     this._scoreSender?.updatePlayer(playerId, patch);
                 }
                 break;
+            case "team":
+                this._teamSender?.update(message.teams);
+                break;
             case "playEnded":
                 this._reportPlayEnded(message.reason, message.origin);
                 break;
@@ -282,6 +290,7 @@ export class PlayWorker {
 
     async _finish() {
         this._stopWorker();
+        this._teamSender?.close();
         let scoreDelivered = true;
         if (this._scoreSender) {
             scoreDelivered = await this._scoreSender.close();

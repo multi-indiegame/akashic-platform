@@ -15,6 +15,7 @@ import { grantPlayOwner } from "./play-owner-token";
 import { isWriteBlocked } from "./drain-state";
 import { logSafe } from "./log-safe";
 import { fetchHasScoreboard } from "./content-scoreboard";
+import { fetchHasTeam } from "./content-team";
 
 interface PlayForm {
     contentId: number;
@@ -120,6 +121,7 @@ export async function registerPlay({
                 playerUserId: gmUserId,
                 playerName,
                 scoreboard: await fetchHasScoreboard(contentId),
+                team: await fetchHasTeam(contentId),
                 playName: !!playName
                     ? playName
                     : await fetchDefaultPlayName(contentId),
