@@ -90,7 +90,9 @@ export async function fetchMyTeams(
             const { user, guestName } = named.get(playerId) ?? {};
             return {
                 userId: user?.id,
-                name: user?.name ?? declaredName ?? guestName ?? GUEST_NAME,
+                // WHY: ゲームが渡す名前は参加した時点のもので、その後に入力された
+                // 名前が反映されない
+                name: user?.name ?? guestName ?? declaredName ?? GUEST_NAME,
                 iconURL: user?.image ?? undefined,
                 isSelf: playerId === viewerPlayerId,
             };
