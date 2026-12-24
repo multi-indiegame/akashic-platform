@@ -5,7 +5,7 @@ import { Upload } from "@aws-sdk/lib-storage";
 
 let s3Client: S3Client | undefined;
 
-function getS3Client(): S3Client {
+export function getS3Client(): S3Client {
     if (!s3Client) {
         s3Client = new S3Client({
             region: process.env.S3_REGION ?? "us-east-1",
@@ -28,10 +28,29 @@ export function getContentLogS3Key(contentId: number, playId: number): string {
     return `${prefix}content-logs/${contentId}/${playId}.jsonl`;
 }
 
+/**
+ * 常時起動型のプレイの content-log は区切りごとに置く
+ */
+export function getPersistentContentLogS3Key(
+    contentId: number,
+    playId: number,
+    segmentId: number,
+): string {
+    const prefix = process.env.S3_KEY_PREFIX ?? "";
+    return `${prefix}content-logs/${contentId}/${playId}/${segmentId}.jsonl`;
+}
+
 export function createContentLogUpload(
     contentId: number,
     playId: number,
 ): { logStream: PassThrough; upload: Upload } {
+    return createLogUpload(getContentLogS3Key(contentId, playId));
+}
+
+export function createLogUpload(key: string): {
+    logStream: PassThrough;
+    upload: Upload;
+} {
     const bucket = process.env.S3_BUCKET;
     if (!bucket) {
         throw new Error("S3_BUCKET is required.");
@@ -41,7 +60,7 @@ export function createContentLogUpload(
         client: getS3Client(),
         params: {
             Bucket: bucket,
-            Key: getContentLogS3Key(contentId, playId),
+            Key: key,
             Body: logStream,
             ContentType: "application/x-ndjson",
         },

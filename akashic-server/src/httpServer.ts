@@ -4,17 +4,55 @@ import { Express, Router } from "express";
 import type { PlayEndReason } from "@multi-indiegame/amflow-client-event-schema";
 import type {
     AssetRequest,
+    CycleEndedRequest,
     PlayEndedRequest,
     ScoreboardUpdateRequest,
     TeamUpdateRequest,
 } from "@multi-indiegame/runner-ipc-schema";
 import { RunnerManager } from "./runnerManager";
+import { PersistentErrorReason, PersistentPlayError } from "./persistentError";
 import { isTeamStates } from "./team";
 
 // akashic-runner がバッファしうる量 (4MiB) に余裕をみた上限。
 const LOG_BATCH_LIMIT = "8mb";
 // akashic-runner の上限いっぱいのチーム構成 (約 350KB) に余裕をみた上限。
 const TEAM_UPDATE_LIMIT = "1mb";
+
+const persistentErrorStatus: Record<PersistentErrorReason, number> = {
+    NotFound: 404,
+    NotPersistent: 400,
+    PersistentGame: 400,
+    AlreadyExists: 409,
+    NotActive: 409,
+    NotPaused: 409,
+    Busy: 409,
+    NoSavedState: 409,
+};
+
+function sendError(res: express.Response, err: unknown) {
+    if (err instanceof PersistentPlayError) {
+        res.status(persistentErrorStatus[err.reason]).json({
+            ok: false,
+            reason: err.reason,
+            message: err.message,
+        });
+        return;
+    }
+    res.status(500).json({
+        ok: false,
+        reason: "InternalError",
+        message: (err as Error).message,
+    });
+}
+
+function parseId(value: unknown) {
+    const id = typeof value === "number" ? value : Number(value);
+    return Number.isSafeInteger(id) && id > 0 ? id : undefined;
+}
+
+function optionalBoolean(value: unknown) {
+    return value == null ? undefined : !!value;
+}
 
 interface HttpServerParameterObject {
     manager: RunnerManager;
@@ -207,6 +245,39 @@ export class HttpServer {
             res.json({ ok: true });
         });
 
+        router.post("/persistent/snapshot-score", (req, res) => {
+            const { playId, seq, records } =
+                req.body as Partial<ScoreboardUpdateRequest>;
+            if (playId == null || typeof seq !== "number" || !records) {
+                res.status(400).json({ ok: false, reason: "BadRequest" });
+                return;
+            }
+            const runner = this._manager.get(playId);
+            if (!runner || !runner.acceptsPersistentExternal()) {
+                res.status(404).json({ ok: false, reason: "NotFound" });
+                return;
+            }
+            runner.updateSnapshotScore(records, seq);
+            res.json({ ok: true });
+        });
+
+        router.post("/persistent/cycle-ended", (req, res) => {
+            const { playId } = req.body as Partial<CycleEndedRequest>;
+            if (playId == null) {
+                res.status(400).json({ ok: false, reason: "BadRequest" });
+                return;
+            }
+            const runner = this._manager.get(playId);
+            if (
+                !runner?.acceptsPersistentExternal() ||
+                !this._manager.endCycle(playId)
+            ) {
+                res.status(404).json({ ok: false, reason: "NotFound" });
+                return;
+            }
+            res.json({ ok: true });
+        });
+
         router.post("/play-ended", async (req, res) => {
             const { playId, reason, origin } =
                 req.body as Partial<PlayEndedRequest>;
@@ -214,11 +285,9 @@ export class HttpServer {
                 res.status(400).json({ ok: false, reason: "BadRequest" });
                 return;
             }
-            // storage 発の終了は storage 側で処理済みなので再通知しない。
-            const notifyStorage = origin !== "storage";
             res.json({ ok: true });
             this._manager
-                .end(playId, reason as PlayEndReason, notifyStorage)
+                .handlePlayEnded(playId, reason as PlayEndReason, origin)
                 .catch((err) => {
                     console.warn(
                         "failed to handle play-ended",
@@ -287,13 +356,11 @@ export class HttpServer {
                 });
                 res.json({ playId });
             } catch (err) {
-                res.status(500).json({
-                    ok: false,
-                    reason: "InternalError",
-                    message: (err as Error).message,
-                });
+                sendError(res, err);
             }
         });
+
+        this._registerPersistentRoutes(app);
 
         app.get("/end", async (req, res) => {
             const playId = req.query.playId;
@@ -480,5 +547,82 @@ export class HttpServer {
                 });
             }
         });
+    }
+
+    /**
+     * 常時起動型のプレイの操作。webapp が投稿者かどうかを確かめてから呼ぶ
+     */
+    _registerPersistentRoutes(app: Express) {
+        const startParam = (body: Record<string, unknown>) => {
+            const gameId = parseId(body.gameId);
+            if (gameId == null) {
+                return undefined;
+            }
+            return {
+                gameId,
+                playName: body.playName?.toString() || undefined,
+                requireSignIn: optionalBoolean(body.requireSignIn),
+                chatEnabled: optionalBoolean(body.chatEnabled),
+            };
+        };
+
+        app.post("/persistent/start", async (req, res) => {
+            const param = startParam(req.body ?? {});
+            if (!param) {
+                res.status(400).json({ ok: false, reason: "InvalidParams" });
+                return;
+            }
+            try {
+                res.json({
+                    ok: true,
+                    playId: await this._manager.startPersistent(param),
+                });
+            } catch (err) {
+                sendError(res, err);
+            }
+        });
+
+        app.post("/persistent/restart", async (req, res) => {
+            const param = startParam(req.body ?? {});
+            if (!param) {
+                res.status(400).json({ ok: false, reason: "InvalidParams" });
+                return;
+            }
+            try {
+                res.json({
+                    ok: true,
+                    playId: await this._manager.restartPersistent(param),
+                });
+            } catch (err) {
+                sendError(res, err);
+            }
+        });
+
+        const playOperations = {
+            "/persistent/stop": (playId: number) =>
+                this._manager.stopPersistent(playId),
+            "/persistent/resume": (playId: number) =>
+                this._manager.resumePersistent(playId),
+            "/persistent/delete": (playId: number) =>
+                this._manager.deletePersistent(playId),
+        };
+        for (const [path, operate] of Object.entries(playOperations)) {
+            app.post(path, async (req, res) => {
+                const playId = parseId(req.body?.playId);
+                if (playId == null) {
+                    res.status(400).json({
+                        ok: false,
+                        reason: "InvalidParams",
+                    });
+                    return;
+                }
+                try {
+                    await operate(playId);
+                    res.json({ ok: true });
+                } catch (err) {
+                    sendError(res, err);
+                }
+            });
+        }
     }
 }

@@ -1,20 +1,41 @@
 import type { PassThrough } from "node:stream";
-import { setTimeout as delay } from "node:timers/promises";
 import type { Upload } from "@aws-sdk/lib-storage";
 import type { PlayEndReason } from "@multi-indiegame/amflow-client-event-schema";
-import { prisma } from "@multi-indiegame/persist-schema";
+import { prisma, type PlayPauseReason } from "@multi-indiegame/persist-schema";
 import type {
+    PersistentPlayParameters,
     ScoreboardRecords,
     TeamState,
 } from "@multi-indiegame/runner-ipc-schema";
-import { reconcilePlay } from "@multi-indiegame/scoreboard-schema";
 import type { RunnerClient } from "./runnerClient";
-import { finalizeScoreRecords } from "./scoreboard";
+import {
+    loadScoreState,
+    loadSnapshotScore,
+    saveScoreState,
+    saveSnapshotScore,
+    settleScoreRecords,
+} from "./scoreboard";
 import { saveTeams } from "./team";
 import { playStorage } from "./logger";
 import { withPlayBaggage } from "./playBaggage";
 import { maskSecrets } from "./secretMasker";
 import { createContentLogUpload } from "./s3Logger";
+import type { PersistentStorageClient } from "./persistentStorage";
+import type { PersistentSaveArea } from "./persistentSaveArea";
+import {
+    PersistentWatcher,
+    type PersistentWatcherOptions,
+} from "./persistentWatcher";
+import { PersistentPlayError } from "./persistentError";
+import {
+    PersistentContentLog,
+    type UploadedSegment,
+} from "./persistentContentLog";
+import {
+    activatePlayRecord,
+    closePlayRecord,
+    pausePlayRecord,
+} from "./playRecord";
 
 const PLAY_DURATION_MS = 30 * 60 * 1000;
 const EXTEND_WINDOW_MS = 10 * 60 * 1000;
@@ -27,11 +48,14 @@ const IDLE_POLL_INTERVAL_MS = 30 * 1000;
 // content-log は S3 へ確定するまでメモリ上の PassThrough に溜まるため、投稿スクリプトが
 // 大量出力してもメモリと S3 オブジェクトが際限なく膨らまないよう上限を設ける。
 const MAX_CONTENT_LOG_BYTES = 16 * 1024 * 1024;
-// WHY: 記録の確定・突き合わせを後から拾い直す仕組みは無い。ここで失敗したままに
-// すると、同意の報告が遅れて届かない限りそのプレイの記録は掲載されない。
-// 数秒で済まない障害では諦め、そのプレイが載らないことを許す（ログのアップロードと
-// 同じ扱い）。永続化したタスクや起動時の走査で拾い直す仕組みは持たない
-const SCORE_RETRY_DELAYS_MS = [1000, 3000];
+// WHY: 控えから再開すると、この間隔の分の記録が巻き戻る。止めるときは必ず
+// 控えるので、巻き戻るのは akashic-server が急に落ちたときだけ
+const SCORE_SAVE_INTERVAL_MS = 60 * 1000;
+/**
+ * 常時起動型のプレイの終え方。pause は playlog を残し、close は消す
+ */
+export type PersistentEnding =
+    { type: "pause"; reason: PlayPauseReason } | { type: "close" };
 
 export interface RunnerParameterObject {
     publicWebappUrl: string;
@@ -40,6 +64,16 @@ export interface RunnerParameterObject {
     storageAdminToken: string;
     maxPreservingTickSize: number;
     runnerClient: RunnerClient;
+    persistentStorage: PersistentStorageClient;
+    persistentSaveArea: PersistentSaveArea;
+    persistentWatcherOptions: PersistentWatcherOptions;
+    /** 常時起動型のプレイの content-log を区切る間隔 */
+    persistentLogSegmentMs: number;
+    /**
+     * 常時起動型のプレイなら指定する。new は最初から、resume は attachPlay() で
+     * 渡したプレイを止めたところから動かす
+     */
+    persistent?: "new" | "resume";
     playName: string;
     contentId: number;
     contentUrl: string;
@@ -60,7 +94,11 @@ export interface RunnerParameterObject {
     scoreboard: boolean;
     /** コンテンツが team を宣言しているか。生やすかどうかを決める */
     team: boolean;
+    /** 常時起動型のプレイで、コンテンツが persistent を宣言しているか。生やすかどうかを決める */
+    persistentExternal?: boolean;
     onDestroy: (playId: number) => void;
+    /** 常時起動型のプレイを止め終えたときに呼ぶ */
+    onPersistentPaused?: (playId: number, reason: PlayPauseReason) => void;
 }
 
 export class Runner {
@@ -82,6 +120,18 @@ export class Runner {
     _scoreRecords?: ScoreboardRecords;
     _lastScoreSeq = 0;
     _scoreClosed = false;
+    _scoreSaveTimer?: NodeJS.Timeout;
+    _savedScoreSeq = 0;
+    _scoreSaving: Promise<void> = Promise.resolve();
+    _snapshotRecords?: ScoreboardRecords;
+    _lastSnapshotSeq = 0;
+    _snapshotSaving: Promise<void> = Promise.resolve();
+    /** ゲームがサイクルの区切りを申告したか */
+    _cycleEnded = false;
+    _watcher?: PersistentWatcher;
+    _segmentLog?: PersistentContentLog;
+    /** 終了後に content-log を S3 へ確定している処理 */
+    _logUploading?: Promise<void>;
 
     constructor(param: RunnerParameterObject) {
         this._param = param;
@@ -99,17 +149,62 @@ export class Runner {
         }
         const playId = await this._createPlayId();
         this._playId = playId;
+        if (!this._param.persistent) {
+            this._openLog(playId);
+        }
+        return playId;
+    }
 
+    /**
+     * 止めてある常時起動型のプレイを、この Runner で続きから動かす
+     */
+    attachPlay(playId: number) {
+        if (this._playId != null) {
+            throw new Error(`runner (playId = "${this._playId}") has started.`);
+        }
+        this._playId = playId;
+    }
+
+    _openLog(playId: number) {
         const { logStream, upload } = createContentLogUpload(
             this._param.contentId,
             playId,
         );
         this._logStream = logStream;
         this._upload = upload;
+        this._resetLogDrained();
+    }
+
+    /**
+     * 常時起動型のプレイは、動かし始めるたびに content-log の区切りを新しく作る
+     */
+    async _openSegmentLog(playId: number) {
+        const log = new PersistentContentLog({
+            playId,
+            contentId: this._param.contentId,
+            segmentMs: this._param.persistentLogSegmentMs,
+            maxBytes: MAX_CONTENT_LOG_BYTES,
+            onUploaded: (segment) => this._onSegmentUploaded(playId, segment),
+        });
+        await log.open();
+        this._segmentLog = log;
+        this._resetLogDrained();
+    }
+
+    _resetLogDrained() {
         this._logDrainedPromise = new Promise<void>((resolve) => {
             this._resolveLogDrained = resolve;
         });
-        return playId;
+    }
+
+    async _waitLogDrained() {
+        // ログ受信完了を待ってから S3 確定。届かない場合はタイムアウト
+        if (this._logDrainedPromise) {
+            await Promise.race([
+                this._logDrainedPromise,
+                new Promise<void>((resolve) => setTimeout(resolve, 5000)),
+            ]);
+        }
     }
 
     async run() {
@@ -122,9 +217,17 @@ export class Runner {
             () =>
                 withPlayBaggage(playId, this._param.contentId, async () => {
                     let storageStarted = false;
+                    let runnerStarted = false;
                     try {
+                        if (this._param.persistent) {
+                            await this._openSegmentLog(playId);
+                        }
+                        if (this._param.persistent === "resume") {
+                            await this._restoreScore(playId);
+                        }
                         // この呼び出しで storage 側にプレイができる
-                        const playToken = await this._fetchPlayToken(playId);
+                        const { playToken, persistent } =
+                            await this._openStorage(playId);
                         storageStarted = true;
                         await this._param.runnerClient.startPlay({
                             playId,
@@ -137,22 +240,47 @@ export class Runner {
                             playerName: this._param.playerName,
                             maxPreservingTickSize:
                                 this._param.maxPreservingTickSize,
-                            scoreboard: this._param.scoreboard ? {} : undefined,
+                            scoreboard: this._param.scoreboard
+                                ? { records: this._scoreRecords }
+                                : undefined,
                             team: this._param.team,
+                            persistent,
+                            persistentExternal: this._param.persistentExternal
+                                ? { snapshotRecords: this._snapshotRecords }
+                                : undefined,
                         });
-                        this._startedAt = Date.now();
-                        this._setTimer(Date.now() + PLAY_DURATION_MS);
-                        this._startIdleWatch(playId);
+                        runnerStarted = true;
+                        this._startedAt ??= Date.now();
+                        if (this._param.persistent === "resume") {
+                            await activatePlayRecord(playId);
+                        }
+                        if (this._param.persistent) {
+                            await this._startWatcher(playId);
+                            this._startScoreSave(playId);
+                        } else {
+                            this._setTimer(Date.now() + PLAY_DURATION_MS);
+                            this._startIdleWatch(playId);
+                        }
                     } catch (err) {
                         this._clearTimer();
                         this._clearIdleWatch();
-                        if (storageStarted) {
-                            await this._endPlay(playId, "INTERNAL_ERROR").catch(
-                                (e) =>
+                        this._clearScoreSave();
+                        if (runnerStarted) {
+                            await this._param.runnerClient
+                                .stopPlay(playId)
+                                .catch((e) =>
                                     console.warn(
-                                        `failed to end storage play on start failure (playId = "${playId}")`,
+                                        `failed to stop runner play on start failure (playId = "${playId}")`,
                                         e,
                                     ),
+                                );
+                        }
+                        if (storageStarted) {
+                            await this._abandonStorage(playId).catch((e) =>
+                                console.warn(
+                                    `failed to end storage play on start failure (playId = "${playId}")`,
+                                    e,
+                                ),
                             );
                         }
                         this._logStream?.destroy();
@@ -164,8 +292,13 @@ export class Runner {
                         });
                         this._logStream = undefined;
                         this._upload = undefined;
+                        await this._segmentLog?.abort();
+                        this._segmentLog = undefined;
                         this._playId = undefined;
-                        this._deletePlayId(playId);
+                        // 再開に失敗したプレイは、止めたままにしておけばまた再開できる
+                        if (this._param.persistent !== "resume") {
+                            this._deletePlayId(playId);
+                        }
                         throw err;
                     }
                 }),
@@ -173,6 +306,9 @@ export class Runner {
     }
 
     acceptsLog() {
+        if (this._segmentLog) {
+            return this._segmentLog.accepts();
+        }
         return this._logStream != null && !this._logStream.writableEnded;
     }
 
@@ -184,6 +320,12 @@ export class Runner {
                 return;
             }
             this._lastLogSeq = seq;
+        }
+        if (this._segmentLog) {
+            if (this._segmentLog.accepts()) {
+                this._segmentLog.write(maskSecrets(body));
+            }
+            return;
         }
         if (!this.acceptsLog() || this._logTruncated) {
             return;
@@ -215,8 +357,8 @@ export class Runner {
     /**
      * 進行中の記録を受け取る。
      *
-     * WHY: メモリにだけ持つ。1 プレイに閉じた情報の欠落は許容する範囲なので、
-     * 更新のたびに DB を叩く必要がない。
+     * WHY: 更新のたびには DB に書かない。通常のプレイでは 1 プレイに閉じた情報の
+     * 欠落は許容する範囲で、常時起動型のプレイも一定の間隔で控えれば足りる。
      */
     updateScore(records: ScoreboardRecords, seq: number) {
         // 応答が失われて再送になったとき、古い内容で新しい内容を上書きしない
@@ -225,6 +367,51 @@ export class Runner {
         }
         this._lastScoreSeq = seq;
         this._scoreRecords = records;
+    }
+
+    acceptsPersistentExternal() {
+        return (
+            this._playId != null &&
+            !this._scoreClosed &&
+            !!this._param.persistentExternal
+        );
+    }
+
+    /**
+     * スナップショット成績を受け取り、DB の内容を置き換える
+     */
+    updateSnapshotScore(records: ScoreboardRecords, seq: number) {
+        const playId = this._playId;
+        if (playId == null || seq <= this._lastSnapshotSeq) {
+            return;
+        }
+        this._lastSnapshotSeq = seq;
+        this._snapshotRecords = records;
+        // WHY: 古い記録で新しい記録を上書きしないよう、書き込みは直列にする
+        this._snapshotSaving = this._snapshotSaving.then(async () => {
+            if (seq !== this._lastSnapshotSeq) {
+                return;
+            }
+            try {
+                await saveSnapshotScore(playId, records);
+            } catch (err) {
+                console.warn(
+                    `failed to save snapshot score (playId = "${playId}")`,
+                    err,
+                );
+            }
+        });
+    }
+
+    /**
+     * ゲームがサイクルの区切りを申告したかを記録する。初めての申告なら true を返す
+     */
+    markCycleEnded() {
+        if (this._cycleEnded) {
+            return false;
+        }
+        this._cycleEnded = true;
+        return true;
     }
 
     acceptsTeams() {
@@ -283,9 +470,18 @@ export class Runner {
         return target.pathname.startsWith(basePath);
     }
 
+    isPersistent() {
+        return this._param.persistent != null;
+    }
+
+    /**
+     * プレイを終える。常時起動型のプレイは ending に従って止めるか閉じる。
+     * ending を省くと、playlog を残して止める
+     */
     async end(
         reason: PlayEndReason,
         notifyPlaylogServer = true,
+        ending?: PersistentEnding,
     ): Promise<void> {
         if (this._playId == null || this._ending) {
             return;
@@ -296,17 +492,25 @@ export class Runner {
                 { playId, contentId: this._param.contentId },
                 () =>
                     withPlayBaggage(playId, this._param.contentId, () =>
-                        this.end(reason, notifyPlaylogServer),
+                        this.end(reason, notifyPlaylogServer, ending),
                     ),
             );
         }
         this._ending = true;
         const playId = this._playId;
+        const persistentEnding: PersistentEnding | undefined = this._param
+            .persistent
+            ? (ending ?? { type: "pause", reason: "GAME_ERROR" })
+            : undefined;
         // WHY: 停止を待つ間 (最後の記録の送り直しを含む) や確定の再試行を待つ間を
         // プレイ時間に含めない。含めると下限を越えたり、月の境目をまたいだりする
         const endedAt = Date.now();
         this._clearTimer();
         this._clearIdleWatch();
+        this._clearScoreSave();
+        const watcher = this._watcher;
+        this._watcher = undefined;
+        await watcher?.stop();
 
         let crashed = false;
         let errorLogged = false;
@@ -324,19 +528,59 @@ export class Runner {
         }
         this._scoreClosed = true;
 
+        // WHY: 止めている間に Valkey へ手を入れることがあっても戻せるようにする。
+        // ゲームを止めたあとなので、これより新しい StartPoint は書かれない
+        if (persistentEnding?.type === "pause" && watcher) {
+            try {
+                await watcher.backup();
+            } catch (err) {
+                console.warn(
+                    `failed to back up persistent play (playId = "${playId}")`,
+                    err,
+                );
+            }
+        }
+
         if (notifyPlaylogServer) {
             try {
-                await this._endPlay(playId, reason);
+                await this._endPlay(
+                    playId,
+                    persistentEnding?.type === "pause" ? "SUSPEND" : reason,
+                );
             } catch (err) {
                 console.warn(`failed to end play (playId = "${playId}")`, err);
             }
         }
-        await this._finalizeScore(playId, endedAt, crashed, scoreDelivered);
-        await this._endPlayRecord(playId);
+        if (persistentEnding?.type === "close") {
+            try {
+                await this._param.persistentStorage.delete(playId);
+                await this._param.persistentSaveArea.remove(playId);
+            } catch (err) {
+                console.warn(
+                    `failed to delete persistent playlog (playId = "${playId}")`,
+                    err,
+                );
+            }
+        }
+        // WHY: 閉じるときに消す行を、書きかけの更新で作り直さない
+        await this._snapshotSaving;
+        if (persistentEnding?.type === "pause") {
+            await this._saveScore(playId);
+        } else {
+            await this._finalizeScore(playId, endedAt, crashed, scoreDelivered);
+        }
+        if (persistentEnding?.type === "pause") {
+            await pausePlayRecord(playId, persistentEnding.reason);
+        } else {
+            await closePlayRecord(playId);
+        }
         this._param.onDestroy(playId);
+        if (persistentEnding?.type === "pause") {
+            this._param.onPersistentPaused?.(playId, persistentEnding.reason);
+        }
 
         if (this._logStream && this._upload) {
-            this._runBackgroundUpload(
+            this._logUploading = this._runBackgroundUpload(
                 playId,
                 this._logStream,
                 this._upload,
@@ -350,12 +594,69 @@ export class Runner {
             });
         }
 
+        const segmentLog = this._segmentLog;
+        this._segmentLog = undefined;
+        if (segmentLog) {
+            this._logUploading = this._closeSegmentLog(
+                playId,
+                segmentLog,
+                crashed,
+            ).catch((err) => {
+                console.warn(
+                    `failed to close content-log segment (playId = "${playId}")`,
+                    err,
+                );
+            });
+        }
+
         this._playId = undefined;
         this._logStream = undefined;
         this._upload = undefined;
     }
 
-    getRemaining() {
+    /**
+     * end() のあと、content-log を S3 へ確定し終えるまで待つ
+     */
+    async waitLogUploaded() {
+        await this._logUploading;
+    }
+
+    async _closeSegmentLog(
+        playId: number,
+        log: PersistentContentLog,
+        crashed: boolean,
+    ) {
+        await this._waitLogDrained();
+        await log.close(crashed);
+    }
+
+    _onSegmentUploaded(playId: number, segment: UploadedSegment) {
+        if (segment.crashed) {
+            this._createGameCrashedNortification(playId).catch((err) => {
+                console.warn(
+                    `failed to create GAME_CRASHED notification (playId = "${playId}")`,
+                    err,
+                );
+            });
+            return;
+        }
+        if (segment.errorLogged) {
+            this._createGameErrorLoggedNortification(playId).catch((err) => {
+                console.warn(
+                    `failed to create GAME_ERROR_LOGGED notification (playId = "${playId}")`,
+                    err,
+                );
+            });
+        }
+    }
+
+    /**
+     * 動いているプレイの残り時間を返す。常時起動型のプレイは時間の制限がないので空のオブジェクトを返す
+     */
+    getRemaining(): { remainingMs?: number; expiresAt?: number } | undefined {
+        if (this._param.persistent) {
+            return this._watcher ? {} : undefined;
+        }
         if (this._expiresAt == null) {
             return undefined;
         }
@@ -438,6 +739,66 @@ export class Runner {
         }
     }
 
+    /**
+     * 止めてあった常時起動型のプレイの、控えておいた記録から続ける
+     */
+    async _restoreScore(playId: number) {
+        const play = await prisma.play.findUniqueOrThrow({
+            where: { id: playId },
+            select: { createdAt: true },
+        });
+        // WHY: 確定するときのプレイ時間は、最初に動かし始めたときから数える
+        this._startedAt = play.createdAt.getTime();
+        if (this._param.scoreboard) {
+            this._scoreRecords = await loadScoreState(playId);
+        }
+        if (this._param.persistentExternal) {
+            this._snapshotRecords = await loadSnapshotScore(playId);
+        }
+    }
+
+    _startScoreSave(playId: number) {
+        if (!this._param.scoreboard) {
+            return;
+        }
+        this._scoreSaveTimer = setInterval(
+            () => void this._saveScore(playId),
+            SCORE_SAVE_INTERVAL_MS,
+        );
+        this._scoreSaveTimer.unref();
+    }
+
+    _clearScoreSave() {
+        if (this._scoreSaveTimer) {
+            clearInterval(this._scoreSaveTimer);
+            this._scoreSaveTimer = undefined;
+        }
+    }
+
+    /**
+     * 進行中の記録を DB に控える。前回から変わっていなければ何もしない
+     */
+    _saveScore(playId: number): Promise<void> {
+        // WHY: 古い記録で新しい控えを上書きしないよう、控える処理は直列にする
+        this._scoreSaving = this._scoreSaving.then(async () => {
+            const seq = this._lastScoreSeq;
+            const records = this._scoreRecords;
+            if (!records || seq === this._savedScoreSeq) {
+                return;
+            }
+            try {
+                await saveScoreState(playId, records);
+                this._savedScoreSeq = seq;
+            } catch (err) {
+                console.warn(
+                    `failed to save score records (playId = "${playId}")`,
+                    err,
+                );
+            }
+        });
+        return this._scoreSaving;
+    }
+
     async _finalizeScore(
         playId: number,
         endedAt: number,
@@ -449,82 +810,15 @@ export class Runner {
         }
         const records = this._scoreRecords;
         this._scoreRecords = undefined;
-        // WHY: 記録が残らないことの影響はそのプレイに閉じるので、
-        // 失敗してもプレイの終了処理は止めない（ログのアップロードと同じ扱い）
-        const finalized = await retryScoreTask(
-            () =>
-                finalizeScoreRecords({
-                    playId,
-                    contentId: this._param.contentId,
-                    records,
-                    startedAt: this._startedAt ?? endedAt,
-                    endedAt,
-                    crashed,
-                    scoreDelivered,
-                }),
-            `failed to finalize score records (playId = "${playId}")`,
-        );
-        if (!finalized) {
-            return;
-        }
-        // WHY: 掲載してよいかの判定はこの呼び出しの中だけで行う。
-        // ここは「揃ったので突き合わせてほしい」と伝えるだけで、
-        // 同意そのものは扱わない
-        await retryScoreTask(
-            () => reconcilePlay(playId),
-            `failed to reconcile score records (playId = "${playId}")`,
-        );
-    }
-
-    async _endPlayRecord(playId: number) {
-        try {
-            await prisma.play.update({
-                where: { id: playId },
-                data: {
-                    isActive: false,
-                    endedAt: new Date(),
-                },
-            });
-        } catch (err) {
-            console.warn(
-                `failed to end play record (playId = "${playId}")`,
-                err,
-            );
-        }
-        try {
-            await prisma.playChatMessage.deleteMany({ where: { playId } });
-        } catch (err) {
-            console.warn(
-                `failed to delete play chat messages (playId = "${playId}")`,
-                err,
-            );
-        }
-        try {
-            await prisma.playTeamState.deleteMany({ where: { playId } });
-        } catch (err) {
-            console.warn(
-                `failed to delete play team state (playId = "${playId}")`,
-                err,
-            );
-        }
-        try {
-            // 発行済み playToken の記録は部屋終了で不要になる
-            await prisma.playSession.deleteMany({ where: { playId } });
-        } catch (err) {
-            console.warn(
-                `failed to delete play sessions (playId = "${playId}")`,
-                err,
-            );
-        }
-        try {
-            // ゲスト部屋主の部屋単位 BAN は部屋終了で意味を失う
-            await prisma.ban.deleteMany({ where: { playId } });
-        } catch (err) {
-            console.warn(
-                `failed to delete room-scoped bans (playId = "${playId}")`,
-                err,
-            );
-        }
+        await settleScoreRecords({
+            playId,
+            contentId: this._param.contentId,
+            records,
+            startedAt: this._startedAt ?? endedAt,
+            endedAt,
+            crashed,
+            scoreDelivered,
+        });
     }
 
     async _runBackgroundUpload(
@@ -534,13 +828,7 @@ export class Runner {
         crashed: boolean,
         errorLogged: boolean,
     ): Promise<void> {
-        // ログ受信完了を待ってから S3 確定。届かない場合はタイムアウト
-        if (this._logDrainedPromise) {
-            await Promise.race([
-                this._logDrainedPromise,
-                new Promise<void>((resolve) => setTimeout(resolve, 5000)),
-            ]);
-        }
+        await this._waitLogDrained();
         if (!logStream.writableEnded) {
             logStream.end();
         }
@@ -614,6 +902,108 @@ export class Runner {
                 `failed to create CLIENT_LOG_SUBMITTED notification (playId = "${playId}")`,
                 err,
             );
+        }
+    }
+
+    async _openStorage(playId: number): Promise<{
+        playToken: string;
+        persistent?: PersistentPlayParameters;
+    }> {
+        const storage = this._param.persistentStorage;
+        switch (this._param.persistent) {
+            case "new":
+                return {
+                    playToken: await storage.start(playId),
+                    persistent: { type: "new" },
+                };
+            case "resume": {
+                const tokens =
+                    (await storage.resume(playId)) ??
+                    (await this._restoreFromSaveArea(playId));
+                return {
+                    playToken: tokens.playToken,
+                    persistent: {
+                        type: "resume",
+                        passivePlayToken: tokens.passivePlayToken,
+                        latestFrame: tokens.latestFrame,
+                    },
+                };
+            }
+            default:
+                return { playToken: await this._fetchPlayToken(playId) };
+        }
+    }
+
+    /**
+     * Valkey に記録がないので、セーブ領域に控えた StartPoint から storage に作り直させる
+     */
+    async _restoreFromSaveArea(playId: number) {
+        const { savedFrame } = await prisma.play.findUniqueOrThrow({
+            where: { id: playId },
+            select: { savedFrame: true },
+        });
+        if (savedFrame == null) {
+            throw new PersistentPlayError(
+                "NoSavedState",
+                "neither storage nor the save area has the playlog.",
+            );
+        }
+        const startPoints =
+            await this._param.persistentSaveArea.readStartPoints(
+                playId,
+                savedFrame,
+            );
+        const tokens = await this._param.persistentStorage.restore(
+            playId,
+            startPoints,
+        );
+        console.log("restored the persistent play from the save area", {
+            playId,
+            savedFrame,
+        });
+        return tokens;
+    }
+
+    async _startWatcher(playId: number) {
+        const { savedFrame } = await prisma.play.findUniqueOrThrow({
+            where: { id: playId },
+            select: { savedFrame: true },
+        });
+        this._watcher = new PersistentWatcher({
+            ...this._param.persistentWatcherOptions,
+            playId,
+            storage: this._param.persistentStorage,
+            saveArea: this._param.persistentSaveArea,
+            savedFrame,
+            hasRunnerPlay: () => this._param.runnerClient.hasPlay(playId),
+            onFailed: (failure) => {
+                this.end("SUSPEND", true, {
+                    type: "pause",
+                    reason: failure,
+                }).catch((err) =>
+                    console.warn(
+                        `failed to pause persistent play (playId = "${playId}")`,
+                        err,
+                    ),
+                );
+            },
+        });
+        this._watcher.start();
+    }
+
+    async _abandonStorage(playId: number) {
+        const storage = this._param.persistentStorage;
+        switch (this._param.persistent) {
+            case "new":
+                await storage.end(playId, "INTERNAL_ERROR");
+                await storage.delete(playId);
+                return;
+            case "resume":
+                // 記録は残し、もう一度再開できるようにする
+                await storage.end(playId, "SUSPEND");
+                return;
+            default:
+                await this._endPlay(playId, "INTERNAL_ERROR");
         }
     }
 
@@ -802,24 +1192,6 @@ export class Runner {
             console.warn(
                 `failed to notify extend. (playId = "${playId}", cause = "${await res.text()}")`,
             );
-        }
-    }
-}
-
-async function retryScoreTask(
-    task: () => Promise<unknown>,
-    failureMessage: string,
-): Promise<boolean> {
-    for (let attempt = 0; ; attempt++) {
-        try {
-            await task();
-            return true;
-        } catch (err) {
-            if (attempt >= SCORE_RETRY_DELAYS_MS.length) {
-                console.warn(failureMessage, err);
-                return false;
-            }
-            await delay(SCORE_RETRY_DELAYS_MS[attempt]);
         }
     }
 }

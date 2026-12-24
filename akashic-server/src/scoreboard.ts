@@ -1,8 +1,10 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { type Prisma, prisma } from "@multi-indiegame/persist-schema";
 import type {
     ScoreboardPatch,
     ScoreboardRecords,
 } from "@multi-indiegame/runner-ipc-schema";
+import { reconcilePlay } from "@multi-indiegame/scoreboard-schema";
 
 /**
  * 集計に入れる最短のプレイ時間。部屋を作っては捨てる繰り返しで、プレイとして
@@ -12,6 +14,12 @@ const MIN_PLAY_SEC = Number.parseInt(
     process.env.SCORE_MIN_PLAY_SEC ?? "30",
     10,
 );
+
+// WHY: 記録の確定・突き合わせを後から拾い直す仕組みは無い。ここで失敗したままに
+// すると、同意の報告が遅れて届かない限りそのプレイの記録は掲載されない。
+// 数秒で済まない障害では諦め、そのプレイが載らないことを許す（ログのアップロードと
+// 同じ扱い）。永続化したタスクや起動時の走査で拾い直す仕組みは持たない
+const SCORE_RETRY_DELAYS_MS = [1000, 3000];
 
 export interface FinalizeParameterObject {
     playId: number;
@@ -27,6 +35,87 @@ export interface FinalizeParameterObject {
      * WHY: 間引き待ちだった最後の記録が届いていないと、手元にあるのは古い記録になる。
      */
     scoreDelivered: boolean;
+}
+
+/**
+ * プレイの記録を確定させ、掲載してよいものを掲載用へ反映する。
+ *
+ * WHY: 記録が残らないことの影響はそのプレイに閉じるので、失敗しても例外を
+ * 投げない。プレイの終了処理は止めない（ログのアップロードと同じ扱い）
+ */
+export async function settleScoreRecords(
+    param: FinalizeParameterObject,
+): Promise<void> {
+    const finalized = await retryScoreTask(
+        () => finalizeScoreRecords(param),
+        `failed to finalize score records (playId = "${param.playId}")`,
+    );
+    if (!finalized) {
+        return;
+    }
+    // WHY: 掲載してよいかの判定はこの呼び出しの中だけで行う。
+    // ここは「揃ったので突き合わせてほしい」と伝えるだけで、
+    // 同意そのものは扱わない
+    await retryScoreTask(
+        () => reconcilePlay(param.playId),
+        `failed to reconcile score records (playId = "${param.playId}")`,
+    );
+}
+
+/**
+ * 常時起動型のプレイの、進行中の記録の控えを読む
+ */
+export async function loadScoreState(
+    playId: number,
+): Promise<ScoreboardRecords | undefined> {
+    const state = await prisma.playScoreState.findUnique({
+        where: { playId },
+        select: { records: true },
+    });
+    return state ? (state.records as ScoreboardRecords) : undefined;
+}
+
+/**
+ * 常時起動型のプレイの、進行中の記録を控える
+ */
+export async function saveScoreState(
+    playId: number,
+    records: ScoreboardRecords,
+): Promise<void> {
+    const json = records as Prisma.InputJsonValue;
+    await prisma.playScoreState.upsert({
+        where: { playId },
+        create: { playId, records: json },
+        update: { records: json },
+    });
+}
+
+/**
+ * 常時起動型のプレイの、スナップショット成績を読む
+ */
+export async function loadSnapshotScore(
+    playId: number,
+): Promise<ScoreboardRecords | undefined> {
+    const score = await prisma.playSnapshotScore.findUnique({
+        where: { playId },
+        select: { records: true },
+    });
+    return score ? (score.records as ScoreboardRecords) : undefined;
+}
+
+/**
+ * 常時起動型のプレイの、スナップショット成績を置き換える
+ */
+export async function saveSnapshotScore(
+    playId: number,
+    records: ScoreboardRecords,
+): Promise<void> {
+    const json = records as Prisma.InputJsonValue;
+    await prisma.playSnapshotScore.upsert({
+        where: { playId },
+        create: { playId, records: json },
+        update: { records: json },
+    });
 }
 
 /**
@@ -190,4 +279,22 @@ function toColumn(
         return { boolValue: value };
     }
     return null;
+}
+
+async function retryScoreTask(
+    task: () => Promise<unknown>,
+    failureMessage: string,
+): Promise<boolean> {
+    for (let attempt = 0; ; attempt++) {
+        try {
+            await task();
+            return true;
+        } catch (err) {
+            if (attempt >= SCORE_RETRY_DELAYS_MS.length) {
+                console.warn(failureMessage, err);
+                return false;
+            }
+            await delay(SCORE_RETRY_DELAYS_MS[attempt]);
+        }
+    }
 }

@@ -162,7 +162,8 @@ services:
       && mc anonymous set public local/akashic-content
       && mc mb -p local/akashic-audit || true
       && mc mb -p local/akashic-archive || true
-      && mc mb -p local/akashic-instance-storage || true"
+      && mc mb -p local/akashic-instance-storage || true
+      && mc mb -p local/akashic-persistent || true"
     networks:
       - apnet
 
@@ -238,6 +239,9 @@ services:
     environment:
       PORT: 3032
       PUBLIC_WEBAPP_URL: http://localhost:3000
+      INTERNAL_WEBAPP_URL: http://webapp:3000
+      INTERNAL_CONTENT_BASE_URL: http://minio:9000/akashic-content/cdn
+      S3_PERSISTENT_BUCKET: akashic-persistent
       STORAGE_PUBLIC_URL: http://akashic-storage:3031/playlog
       STORAGE_ADMIN_URL: http://akashic-storage:3033/playlog
       STORAGE_ADMIN_TOKEN: ${STORAGE_ADMIN_TOKEN:-local-storage-admin-token}
