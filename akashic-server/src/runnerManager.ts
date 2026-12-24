@@ -11,6 +11,7 @@ import { createPlayPausedNotification } from "./persistentNotification";
 import type { PersistentSaveArea } from "./persistentSaveArea";
 import type { PersistentWatcherOptions } from "./persistentWatcher";
 import { settleScoreRecords } from "./scoreboard";
+import { logSafe } from "./logSafe";
 
 // 投稿者の操作と重なったとき、次のサイクルを始め直す回数と間隔
 const NEXT_CYCLE_ATTEMPTS = 10;
@@ -255,7 +256,8 @@ export class RunnerManager {
         if (runner.markCycleEnded()) {
             this._startNextCycle(playId, runner).catch((err) =>
                 console.warn(
-                    `failed to start the next cycle (playId = "${playId}")`,
+                    'failed to start the next cycle (playId = "%s")',
+                    logSafe(playId),
                     err,
                 ),
             );
@@ -707,7 +709,8 @@ export class RunnerManager {
         createPlayPausedNotification(playId, this._publicWebappUrl, body).catch(
             (err) =>
                 console.warn(
-                    `failed to create PLAY_PAUSED notification (playId = "${playId}")`,
+                    'failed to create PLAY_PAUSED notification (playId = "%s")',
+                    logSafe(playId),
                     err,
                 ),
         );

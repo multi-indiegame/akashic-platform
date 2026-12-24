@@ -56,7 +56,7 @@ const sendPersistentError = (
         });
         return;
     }
-    console.error(`failed to ${action} (playId = "${logSafe(playId)}")`, err);
+    console.error('failed to %s (playId = "%s")', action, logSafe(playId), err);
     res.status(422).json({
         ok: false,
         reason: "UnprocessableEntity",

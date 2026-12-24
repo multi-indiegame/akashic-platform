@@ -12,6 +12,7 @@ import type {
 import { RunnerManager } from "./runnerManager";
 import { PersistentErrorReason, PersistentPlayError } from "./persistentError";
 import { isTeamStates } from "./team";
+import { logSafe } from "./logSafe";
 
 // akashic-runner がバッファしうる量 (4MiB) に余裕をみた上限。
 const LOG_BATCH_LIMIT = "8mb";
@@ -245,7 +246,7 @@ export class HttpServer {
             res.json({ ok: true });
         });
 
-        router.post("/persistent/snapshot-score", (req, res) => {
+        router.post("/persistent/snapshot-score", async (req, res) => {
             const { playId, seq, records } =
                 req.body as Partial<ScoreboardUpdateRequest>;
             if (playId == null || typeof seq !== "number" || !records) {
@@ -257,7 +258,17 @@ export class HttpServer {
                 res.status(404).json({ ok: false, reason: "NotFound" });
                 return;
             }
-            runner.updateSnapshotScore(records, seq);
+            try {
+                await runner.updateSnapshotScore(records, seq);
+            } catch (err) {
+                console.warn(
+                    'failed to save snapshot score (playId = "%s")',
+                    logSafe(playId),
+                    err,
+                );
+                res.status(503).json({ ok: false, reason: "SaveFailed" });
+                return;
+            }
             res.json({ ok: true });
         });
 

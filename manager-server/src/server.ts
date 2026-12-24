@@ -538,8 +538,23 @@ async function deleteOldPersistentClientLogs(cutoff: Date) {
     const targets = groups.filter((g) => persistentPlayIds.has(g.playId));
     let succeeded = 0;
     let failed = 0;
+    let skipped = 0;
     for (const target of targets) {
         try {
+            // WHY: 対象を決めてから消すまでの間に、同じ人が報告し直していれば残す。
+            // 確かめてから消すまでの数ミリ秒に届いた報告のログは消える。失われるのは
+            // 不具合報告に添えたログだけなので、webapp の受け付けとは直列にしない
+            const reported = await prisma.clientLogRecord.count({
+                where: {
+                    playId: target.playId,
+                    clientId: target.clientId,
+                    submittedAt: { gte: cutoff },
+                },
+            });
+            if (reported > 0) {
+                skipped++;
+                continue;
+            }
             await deleteClientLog(
                 target.contentId,
                 target.playId,
@@ -561,5 +576,5 @@ async function deleteOldPersistentClientLogs(cutoff: Date) {
             failed++;
         }
     }
-    return { total: targets.length, succeeded, failed };
+    return { total: targets.length - skipped, succeeded, failed };
 }

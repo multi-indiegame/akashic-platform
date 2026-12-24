@@ -5,6 +5,7 @@ import type {
     ScoreboardRecords,
 } from "@multi-indiegame/runner-ipc-schema";
 import { reconcilePlay } from "@multi-indiegame/scoreboard-schema";
+import { logSafe } from "./logSafe";
 
 /**
  * 集計に入れる最短のプレイ時間。部屋を作っては捨てる繰り返しで、プレイとして
@@ -291,7 +292,7 @@ async function retryScoreTask(
             return true;
         } catch (err) {
             if (attempt >= SCORE_RETRY_DELAYS_MS.length) {
-                console.warn(failureMessage, err);
+                console.warn("%s", logSafe(failureMessage), err);
                 return false;
             }
             await delay(SCORE_RETRY_DELAYS_MS[attempt]);

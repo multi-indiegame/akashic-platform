@@ -1,4 +1,5 @@
 import { prisma, type PlayPauseReason } from "@multi-indiegame/persist-schema";
+import { logSafe } from "./logSafe";
 
 async function runCleanup(
     task: () => Promise<unknown>,
@@ -7,7 +8,7 @@ async function runCleanup(
     try {
         await task();
     } catch (err) {
-        console.warn(failureMessage, err);
+        console.warn("%s", logSafe(failureMessage), err);
     }
 }
 

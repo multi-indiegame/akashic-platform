@@ -15,7 +15,7 @@ import {
     saveSnapshotScore,
     settleScoreRecords,
 } from "./scoreboard";
-import { saveTeams } from "./team";
+import { resetTeamSeq, saveTeams } from "./team";
 import { playStorage } from "./logger";
 import { withPlayBaggage } from "./playBaggage";
 import { maskSecrets } from "./secretMasker";
@@ -124,7 +124,7 @@ export class Runner {
     _savedScoreSeq = 0;
     _scoreSaving: Promise<void> = Promise.resolve();
     _snapshotRecords?: ScoreboardRecords;
-    _lastSnapshotSeq = 0;
+    _savedSnapshotSeq = 0;
     _snapshotSaving: Promise<void> = Promise.resolve();
     /** ゲームがサイクルの区切りを申告したか */
     _cycleEnded = false;
@@ -224,7 +224,15 @@ export class Runner {
                         }
                         if (this._param.persistent === "resume") {
                             await this._restoreScore(playId);
+                            if (this._param.team) {
+                                await resetTeamSeq(playId);
+                            }
                         }
+                        // WHY: 動かし始めた後に失敗しうる処理を置くと、ACTIVE にした
+                        // プレイが動かないまま残る
+                        const savedFrame = this._param.persistent
+                            ? await readSavedFrame(playId)
+                            : undefined;
                         // この呼び出しで storage 側にプレイができる
                         const { playToken, persistent } =
                             await this._openStorage(playId);
@@ -254,8 +262,8 @@ export class Runner {
                         if (this._param.persistent === "resume") {
                             await activatePlayRecord(playId);
                         }
-                        if (this._param.persistent) {
-                            await this._startWatcher(playId);
+                        if (savedFrame !== undefined) {
+                            this._startWatcher(playId, savedFrame);
                             this._startScoreSave(playId);
                         } else {
                             this._setTimer(Date.now() + PLAY_DURATION_MS);
@@ -378,29 +386,27 @@ export class Runner {
     }
 
     /**
-     * スナップショット成績を受け取り、DB の内容を置き換える
+     * スナップショット成績を受け取り、DB の内容を置き換える。保存できなければ例外を投げる。
+     *
+     * WHY: スナップショット成績は変わったときにしか送られず、控えも DB にしかない。
+     * 保存し損ねた番号は送り直しを受け付け、akashic-runner の再送で保存し直す
      */
-    updateSnapshotScore(records: ScoreboardRecords, seq: number) {
+    async updateSnapshotScore(records: ScoreboardRecords, seq: number) {
         const playId = this._playId;
-        if (playId == null || seq <= this._lastSnapshotSeq) {
+        if (playId == null || seq <= this._savedSnapshotSeq) {
             return;
         }
-        this._lastSnapshotSeq = seq;
-        this._snapshotRecords = records;
         // WHY: 古い記録で新しい記録を上書きしないよう、書き込みは直列にする
-        this._snapshotSaving = this._snapshotSaving.then(async () => {
-            if (seq !== this._lastSnapshotSeq) {
+        const saving = this._snapshotSaving.then(async () => {
+            if (seq <= this._savedSnapshotSeq) {
                 return;
             }
-            try {
-                await saveSnapshotScore(playId, records);
-            } catch (err) {
-                console.warn(
-                    `failed to save snapshot score (playId = "${playId}")`,
-                    err,
-                );
-            }
+            await saveSnapshotScore(playId, records);
+            this._savedSnapshotSeq = seq;
+            this._snapshotRecords = records;
         });
+        this._snapshotSaving = saving.catch(() => {});
+        await saving;
     }
 
     /**
@@ -964,11 +970,7 @@ export class Runner {
         return tokens;
     }
 
-    async _startWatcher(playId: number) {
-        const { savedFrame } = await prisma.play.findUniqueOrThrow({
-            where: { id: playId },
-            select: { savedFrame: true },
-        });
+    _startWatcher(playId: number, savedFrame: number | null) {
         this._watcher = new PersistentWatcher({
             ...this._param.persistentWatcherOptions,
             playId,
@@ -1194,4 +1196,12 @@ export class Runner {
             );
         }
     }
+}
+
+async function readSavedFrame(playId: number) {
+    const { savedFrame } = await prisma.play.findUniqueOrThrow({
+        where: { id: playId },
+        select: { savedFrame: true },
+    });
+    return savedFrame;
 }
