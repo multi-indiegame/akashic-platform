@@ -24,6 +24,9 @@ export class PlayWorkerOutbox {
     _play?: ScoreboardPatch;
     _players = new Map<string, ScoreboardPatch>();
     _teams?: TeamState[];
+    _snapshotPlay?: ScoreboardPatch;
+    _snapshotPlayers = new Map<string, ScoreboardPatch>();
+    _cycleEnded = false;
 
     constructor(post: (message: FromPlayWorker) => void) {
         this._post = post;
@@ -51,6 +54,21 @@ export class PlayWorkerOutbox {
         this._teams = teams;
     }
 
+    updateSnapshotPlay(patch: ScoreboardPatch) {
+        this._snapshotPlay = assign(this._snapshotPlay, patch);
+    }
+
+    updateSnapshotPlayer(playerId: string, patch: ScoreboardPatch) {
+        this._snapshotPlayers.set(
+            playerId,
+            assign(this._snapshotPlayers.get(playerId), patch),
+        );
+    }
+
+    endCycle() {
+        this._cycleEnded = true;
+    }
+
     flush() {
         if (this._lines.length > 0 || this._dropped > 0) {
             this._post({
@@ -74,6 +92,19 @@ export class PlayWorkerOutbox {
         if (this._teams) {
             this._post({ type: "team", teams: this._teams });
             this._teams = undefined;
+        }
+        if (this._snapshotPlay || this._snapshotPlayers.size > 0) {
+            this._post({
+                type: "snapshotScore",
+                play: this._snapshotPlay,
+                players: [...this._snapshotPlayers],
+            });
+            this._snapshotPlay = undefined;
+            this._snapshotPlayers.clear();
+        }
+        if (this._cycleEnded) {
+            this._post({ type: "cycleEnded" });
+            this._cycleEnded = false;
         }
     }
 }

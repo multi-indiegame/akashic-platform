@@ -3,6 +3,7 @@ import { EventCode, JoinEvent, MessageEvent } from "@akashic/playlog";
 import { RunnerV3 } from "@akashic/headless-driver";
 import type { PlayEndReason } from "@multi-indiegame/amflow-client-event-schema";
 import type {
+    PersistentPlayResume,
     PlayEndOrigin,
     ScoreboardLimits as IpcScoreboardLimits,
     ScoreboardPatch,
@@ -19,6 +20,16 @@ import type { ScoreboardLimits as PluginScoreboardLimits } from "@multi-indiegam
 import { TeamPlugin } from "@multi-indiegame/akashic-team-plugin";
 import { type LogSink, playStorage } from "./logger";
 import { limitTeams } from "./teamLimits";
+import {
+    createPersistentExternal,
+    type PersistentSink,
+} from "./persistentExternal";
+import { PERSISTENT_MODE } from "@multi-indiegame/akashic-persistent-plugin";
+import {
+    catchUpAndPromote,
+    PersistentResumeOptions,
+    waitTickAccepted,
+} from "./persistentResume";
 
 /**
  * IPC で受け取った上限を、そのまま拡張ライブラリへ渡してよいか検める。
@@ -64,7 +75,15 @@ export interface ExecHost {
     scoreSink?: ScoreSink;
     /** チーム構成を受け取るときだけ指定する */
     teamSink?: TeamSink;
+    /** サイクルの区切りとスナップショット成績を受け取るときだけ指定する */
+    persistentSink?: PersistentSink;
 }
+
+export const defaultPersistentResumeOptions: PersistentResumeOptions = {
+    catchUpTimeoutMs: 120000,
+    maxSteps: 100,
+    tickCheckTimeoutMs: 10000,
+};
 
 export interface ExecResult {
     crashed: boolean;
@@ -77,13 +96,24 @@ export class ExecRunner {
     _runner?: RunnerV3;
     _session?: SessionLike;
     _onPlayEndBound: (reason: PlayEndReason) => void;
+    _resumeOptions: PersistentResumeOptions;
     _crashing = false;
     _errorLogged = false;
     _reported = false;
+    /** 再開で追いついている途中か。アクティブに切り替えたあと、Tick が届いたと確かめるまで続く */
+    _resuming = false;
+    /** 再開で、パッシブとして追いついている途中か */
+    _catchingUp = false;
+    _resumeError?: unknown;
 
-    constructor(param: StartPlayRequest, host: ExecHost) {
+    constructor(
+        param: StartPlayRequest,
+        host: ExecHost,
+        resumeOptions: PersistentResumeOptions = defaultPersistentResumeOptions,
+    ) {
         this._param = param;
         this._host = host;
+        this._resumeOptions = resumeOptions;
         this._onPlayEndBound = this._onPlayEnd.bind(this);
     }
 
@@ -99,16 +129,91 @@ export class ExecRunner {
                         this._errorLogged = true;
                     };
                 }
+                const persistent = this._param.persistent;
+                if (persistent?.type === "resume") {
+                    await this._resume(persistent);
+                    return;
+                }
                 this._session = this._openSession(
                     playId,
                     this._param.playToken,
                 );
                 const amflow = await this._createAMFlow(this._session);
                 this._subscribePlayEnd(amflow);
-                this._runner = await this._createRunner(playId, amflow);
+                const runner = (this._runner = this._createRunner(
+                    playId,
+                    amflow,
+                    "active",
+                    this._param.playToken,
+                ));
+                const game = await runner.start({ paused: false });
+                if (!game) {
+                    throw new Error(
+                        `failed to start runner (runnerId = "${runner.runnerId}", playId = "${playId}")`,
+                    );
+                }
                 this._initGame(amflow);
             },
         );
+    }
+
+    /**
+     * 止めた常時起動型のプレイを、パッシブで追いついてからアクティブに切り替えて続ける。
+     * 切り替えたあと storage が Tick を受け取ったことを確かめてから戻る。
+     * それまでのエラーはゲームの異常終了として通知せず、起動の失敗として投げる
+     */
+    async _resume(persistent: PersistentPlayResume) {
+        const { passivePlayToken, latestFrame } = persistent;
+        const playId = this._param.playId;
+        this._session = this._openSession(playId, passivePlayToken);
+        const amflow = await this._createAMFlow(this._session);
+        this._subscribePlayEnd(amflow);
+        const runner = (this._runner = this._createRunner(
+            playId,
+            amflow,
+            "passive",
+            passivePlayToken,
+        ));
+        this._resuming = true;
+        this._catchingUp = true;
+        try {
+            const game = await runner.start({ paused: true });
+            this._throwResumeError();
+            if (!game) {
+                throw new Error(
+                    `failed to start runner (runnerId = "${runner.runnerId}", playId = "${this._param.playId}")`,
+                );
+            }
+            const nextAge = await catchUpAndPromote({
+                runner,
+                game,
+                latestFrame,
+                activePlayToken: this._param.playToken,
+                options: this._resumeOptions,
+            });
+            this._catchingUp = false;
+            this._throwResumeError();
+            await waitTickAccepted(
+                amflow,
+                nextAge,
+                this._resumeOptions.tickCheckTimeoutMs,
+            );
+            this._throwResumeError();
+            console.log("resumed the persistent play", {
+                playId: this._param.playId,
+                latestFrame,
+                nextAge,
+            });
+        } finally {
+            this._resuming = false;
+            this._catchingUp = false;
+        }
+    }
+
+    _throwResumeError() {
+        if (this._resumeError !== undefined) {
+            throw this._resumeError;
+        }
     }
 
     async stop(): Promise<ExecResult> {
@@ -135,12 +240,20 @@ export class ExecRunner {
      * 処理も通信も起きない。
      */
     _createExternalValue() {
-        const { scoreSink, teamSink } = this._host;
+        const { scoreSink, teamSink, persistentSink } = this._host;
         return {
             ...(scoreSink && {
                 scoreboard: this._createScoreboardExternal(scoreSink),
             }),
             ...(teamSink && { team: this._createTeamExternal(teamSink) }),
+            ...(persistentSink && {
+                persistent: createPersistentExternal({
+                    playId: this._param.playId,
+                    sink: persistentSink,
+                    limits: this._param.persistentExternal?.limits,
+                    accepts: () => !this._catchingUp,
+                }),
+            }),
         };
     }
 
@@ -268,16 +381,21 @@ export class ExecRunner {
         this._report(reason, "storage");
     }
 
-    async _createRunner(playId: number, amflow: AMFlow) {
-        const runner = (this._runner = new RunnerV3({
+    _createRunner(
+        playId: number,
+        amflow: AMFlow,
+        executionMode: "active" | "passive",
+        playToken: string,
+    ) {
+        const runner = new RunnerV3({
             contentUrl: this._param.contentUrl,
             assetBaseUrl: this._param.assetBaseUrl,
             configurationUrl: this._param.configurationUrl,
             playId: playId.toString(),
-            playToken: this._param.playToken,
+            playToken,
             runnerId: playId.toString(),
             amflow,
-            executionMode: "active",
+            executionMode,
             trusted: true,
             external: {},
             externalValue: this._createExternalValue(),
@@ -294,23 +412,23 @@ export class ExecRunner {
                     .then((data) => cb(null, data))
                     .catch((err) => cb(err));
             },
-        }));
+        });
         runner.errorTrigger.add((err) => {
-            this._crashing = true;
+            if (!this._resuming) {
+                this._crashing = true;
+            }
             console.error(
                 "error on runner",
                 { runnerId: runner.runnerId, playId },
                 err,
                 (err as { cause?: unknown }).cause,
             );
+            if (this._resuming) {
+                this._resumeError ??= err;
+                return;
+            }
             this._report("INTERNAL_ERROR", "runtime-error");
         });
-        const game = await runner.start({ paused: false });
-        if (!game) {
-            throw new Error(
-                `failed to start runner (runnerId = "${runner.runnerId}", playId = "${playId}")`,
-            );
-        }
         return runner;
     }
 
@@ -328,7 +446,7 @@ export class ExecRunner {
             {
                 type: "start",
                 parameters: {
-                    mode: "multi",
+                    mode: this._param.persistent ? PERSISTENT_MODE : "multi",
                     service: "nicolive",
                 },
             },

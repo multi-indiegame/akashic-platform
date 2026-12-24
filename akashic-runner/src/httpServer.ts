@@ -1,7 +1,25 @@
 import { Server } from "node:http";
 import express, { Express } from "express";
-import type { StartPlayRequest } from "@multi-indiegame/runner-ipc-schema";
+import type {
+    PersistentPlayParameters,
+    StartPlayRequest,
+} from "@multi-indiegame/runner-ipc-schema";
 import type { ExecManager } from "./execManager";
+
+const isValidPersistentParameters = (param: PersistentPlayParameters) => {
+    switch (param.type) {
+        case "new":
+            return true;
+        case "resume":
+            return (
+                typeof param.passivePlayToken === "string" &&
+                param.passivePlayToken !== "" &&
+                Number.isInteger(param.latestFrame)
+            );
+        default:
+            return false;
+    }
+};
 
 interface HttpServerParameterObject {
     manager: ExecManager;
@@ -60,7 +78,9 @@ export class HttpServer {
                 !body.configurationUrl ||
                 !body.playerId ||
                 !body.playerName ||
-                body.maxPreservingTickSize == null
+                body.maxPreservingTickSize == null ||
+                (body.persistent != null &&
+                    !isValidPersistentParameters(body.persistent))
             ) {
                 res.status(400).json({ ok: false, reason: "BadRequest" });
                 return;
@@ -75,6 +95,19 @@ export class HttpServer {
                     message: (err as Error).message,
                 });
             }
+        });
+
+        app.get("/plays/:playId", (req, res) => {
+            const playId = parseInt(req.params.playId);
+            if (Number.isNaN(playId)) {
+                res.status(400).json({ ok: false, reason: "BadRequest" });
+                return;
+            }
+            if (!this._manager.has(playId)) {
+                res.status(404).json({ ok: false, reason: "NotFound" });
+                return;
+            }
+            res.json({ ok: true });
         });
 
         app.post("/plays/:playId/stop", async (req, res) => {

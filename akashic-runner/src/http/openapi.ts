@@ -153,6 +153,22 @@ export const openapi = {
                         description:
                             "チームの所属を受け取るか。 true のときだけ akashic-runner が投稿スクリプトに `g.game.external.team` を生やす。",
                     },
+                    persistentExternal: {
+                        $ref: "#/components/schemas/PersistentExternalParameters",
+                    },
+                },
+            },
+            PersistentExternalParameters: {
+                type: "object",
+                description:
+                    "常時起動型のプレイで、 サイクルの区切りとスナップショット成績を受け取るなら指定する。 指定したときだけ akashic-runner が投稿スクリプトに `g.game.external.persistent` を生やす。 再開で追いついている間の申告は受け付けない。",
+                properties: {
+                    limits: { $ref: "#/components/schemas/ScoreboardLimits" },
+                    snapshotRecords: {
+                        type: "object",
+                        description:
+                            "これまでのスナップショット成績。 止めたプレイを続きから動かすときに渡す。 akashic-runner はこの記録に差分を重ねて送る。",
+                    },
                 },
             },
             ScoreboardParameters: {
@@ -161,6 +177,11 @@ export const openapi = {
                     "記録を受け取るなら指定する。 指定したときだけ akashic-runner が投稿スクリプトに `g.game.external.scoreboard` を生やすので、 省略するとコンテンツ側の `isSupported()` は false になる。",
                 properties: {
                     limits: { $ref: "#/components/schemas/ScoreboardLimits" },
+                    records: {
+                        type: "object",
+                        description:
+                            "これまでの記録。 止めた常時起動型のプレイを続きから動かすときに渡す。 akashic-runner はこの記録に差分を重ねて送る。",
+                    },
                 },
             },
             ScoreboardLimits: {
