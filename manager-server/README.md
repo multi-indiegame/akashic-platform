@@ -21,6 +21,8 @@
 エンドポイント: `/content-logs/delete`
 
 一定期間経過したContent Log, Client Log を削除します
+常時起動型のプレイの Content Log は区切りごとに削除します。区切りの件数はレスポンスの `segments` に出します
+常時起動型のプレイの Client Log は、報告した人ごとに、最後の報告が保持日数を過ぎたものを削除します。`includeErrored` が true のときだけ削除し、件数はレスポンスの `persistentClientLogs` に出します
 
 - retetionDays: 保持日数
 - includeErrored: エラーログも消すか

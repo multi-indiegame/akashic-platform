@@ -3,7 +3,12 @@ import { createHmac, randomUUID } from "node:crypto";
 import express from "express";
 import { Express, NextFunction, Request, Response } from "express";
 import { prisma } from "@multi-indiegame/persist-schema";
-import { deleteClientLogs, deleteContentLog } from "./s3";
+import {
+    deleteClientLog,
+    deleteClientLogs,
+    deleteContentLog,
+    deleteContentLogSegment,
+} from "./s3";
 
 const WEBAPP_URL = process.env.WEBAPP_URL ?? "http://localhost:3000";
 const hmacSecret = process.env.HMAC_SECRET;
@@ -177,7 +182,7 @@ export class HttpServer {
             try {
                 const candidates = await prisma.play.findMany({
                     where: {
-                        isActive: false,
+                        status: "CLOSED",
                         logUploadedAt: {
                             not: null,
                         },
@@ -244,6 +249,15 @@ export class HttpServer {
                     }
                 }
 
+                const segments = await deleteOldLogSegments(
+                    cutoff,
+                    includeErrored,
+                    deletedAt,
+                );
+                const persistentClientLogs = includeErrored
+                    ? await deleteOldPersistentClientLogs(cutoff)
+                    : { total: 0, succeeded: 0, failed: 0 };
+
                 res.json({
                     ok: true,
                     retentionDays,
@@ -252,6 +266,8 @@ export class HttpServer {
                     total: targets.length,
                     succeeded,
                     failed,
+                    segments,
+                    persistentClientLogs,
                 });
             } catch (err) {
                 res.status(500).json({
@@ -267,7 +283,7 @@ export class HttpServer {
                 const { count } = await prisma.playChatMessage.deleteMany({
                     where: {
                         play: {
-                            isActive: false,
+                            status: "CLOSED",
                         },
                     },
                 });
@@ -449,4 +465,101 @@ export class HttpServer {
 
         return app;
     }
+}
+
+/**
+ * 常時起動型のプレイの content-log は区切りごとに消す。クライアントのログは
+ * 報告した人ごとの単位なので、ここでは消さない
+ */
+async function deleteOldLogSegments(
+    cutoff: Date,
+    includeErrored: boolean,
+    deletedAt: Date,
+) {
+    const targets = await prisma.playLogSegment.findMany({
+        where: {
+            uploadedAt: { not: null },
+            deletedAt: null,
+            endedAt: { lt: cutoff },
+            ...(!includeErrored ? { crashed: false, errorLogged: false } : {}),
+        },
+        select: {
+            id: true,
+            playId: true,
+            play: { select: { contentId: true } },
+        },
+    });
+    let succeeded = 0;
+    let failed = 0;
+    for (const segment of targets) {
+        try {
+            await deleteContentLogSegment(
+                segment.play.contentId,
+                segment.playId,
+                segment.id,
+            );
+            await prisma.playLogSegment.update({
+                where: { id: segment.id },
+                data: { deletedAt },
+            });
+            succeeded++;
+        } catch (err) {
+            console.warn(
+                `failed to delete log segment (playId = ${segment.playId}, segmentId = ${segment.id})`,
+                err,
+            );
+            failed++;
+        }
+    }
+    return { total: targets.length, succeeded, failed };
+}
+
+/**
+ * 常時起動型のプレイは終わらないことがあるため、クライアントのログを報告した人ごとに消す。
+ * 最後の報告が保持期間を過ぎたものが対象
+ */
+async function deleteOldPersistentClientLogs(cutoff: Date) {
+    const groups = await prisma.clientLogRecord.groupBy({
+        by: ["playId", "contentId", "clientId"],
+        _max: { submittedAt: true },
+        having: { submittedAt: { _max: { lt: cutoff } } },
+    });
+    const persistentPlayIds = new Set(
+        (
+            await prisma.play.findMany({
+                where: {
+                    id: { in: [...new Set(groups.map((g) => g.playId))] },
+                    content: { game: { persistent: true } },
+                },
+                select: { id: true },
+            })
+        ).map((p) => p.id),
+    );
+    const targets = groups.filter((g) => persistentPlayIds.has(g.playId));
+    let succeeded = 0;
+    let failed = 0;
+    for (const target of targets) {
+        try {
+            await deleteClientLog(
+                target.contentId,
+                target.playId,
+                target.clientId,
+            );
+            await prisma.clientLogRecord.deleteMany({
+                where: {
+                    playId: target.playId,
+                    clientId: target.clientId,
+                    submittedAt: { lt: cutoff },
+                },
+            });
+            succeeded++;
+        } catch (err) {
+            console.warn(
+                `failed to delete client log (playId = ${target.playId}, clientId = ${target.clientId})`,
+                err,
+            );
+            failed++;
+        }
+    }
+    return { total: targets.length, succeeded, failed };
 }

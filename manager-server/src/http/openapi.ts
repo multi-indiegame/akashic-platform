@@ -230,6 +230,8 @@ export const openapi = {
                     "total",
                     "succeeded",
                     "failed",
+                    "segments",
+                    "persistentClientLogs",
                 ],
                 properties: {
                     ok: { type: "boolean", enum: [true] },
@@ -242,6 +244,28 @@ export const openapi = {
                     },
                     succeeded: { type: "integer" },
                     failed: { type: "integer" },
+                    segments: {
+                        type: "object",
+                        description:
+                            "Log segments of persistent plays targeted for deletion. Client logs of these plays are counted in persistentClientLogs",
+                        required: ["total", "succeeded", "failed"],
+                        properties: {
+                            total: { type: "integer" },
+                            succeeded: { type: "integer" },
+                            failed: { type: "integer" },
+                        },
+                    },
+                    persistentClientLogs: {
+                        type: "object",
+                        description:
+                            "Client logs of persistent plays targeted for deletion, counted per reporting client. Only deleted when includeErrored is true, and only when the client's last report is older than the cutoff",
+                        required: ["total", "succeeded", "failed"],
+                        properties: {
+                            total: { type: "integer" },
+                            succeeded: { type: "integer" },
+                            failed: { type: "integer" },
+                        },
+                    },
                 },
             },
             ScoreRecordDeleteResponse: {

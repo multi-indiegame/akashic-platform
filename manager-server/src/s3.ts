@@ -39,6 +39,48 @@ export function contentLogKey(contentId: number, playId: number) {
     return `${keyPrefix}content-logs/${contentId}/${playId}.jsonl`;
 }
 
+export function contentLogSegmentKey(
+    contentId: number,
+    playId: number,
+    segmentId: number,
+) {
+    return `${keyPrefix}content-logs/${contentId}/${playId}/${segmentId}.jsonl`;
+}
+
+export async function deleteContentLogSegment(
+    contentId: number,
+    playId: number,
+    segmentId: number,
+) {
+    await getS3Client().send(
+        new DeleteObjectCommand({
+            Bucket: getBucket(),
+            Key: contentLogSegmentKey(contentId, playId, segmentId),
+        }),
+    );
+}
+
+export function clientLogKey(
+    contentId: number,
+    playId: number,
+    clientId: string,
+) {
+    return `${clientLogPrefix(contentId, playId)}${clientId}.jsonl`;
+}
+
+export async function deleteClientLog(
+    contentId: number,
+    playId: number,
+    clientId: string,
+) {
+    await getS3Client().send(
+        new DeleteObjectCommand({
+            Bucket: getBucket(),
+            Key: clientLogKey(contentId, playId, clientId),
+        }),
+    );
+}
+
 export function clientLogPrefix(contentId: number, playId: number) {
     return `${keyPrefix}client-logs/${contentId}/${playId}/`;
 }
