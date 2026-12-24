@@ -129,12 +129,6 @@ export class RunnerManager {
      */
     async startPersistent(param: PersistentStartParameterObject) {
         return await this._withGameLock(param.gameId, async () => {
-            if (await this._findOpenPersistentPlay(param.gameId)) {
-                throw new PersistentPlayError(
-                    "AlreadyExists",
-                    "the game already has a persistent play.",
-                );
-            }
             return await this._startPersistent(param);
         });
     }
@@ -424,6 +418,14 @@ export class RunnerManager {
     }
 
     async _startPersistent(param: PersistentStartParameterObject) {
+        // WHY: 前のプレイを閉じるときに DB の更新だけが失敗していると、開いたまま残る。
+        // 開始・やり直し・次のサイクルのどれからでも、開いたプレイを 2 つにしない
+        if (await this._findOpenPersistentPlay(param.gameId)) {
+            throw new PersistentPlayError(
+                "AlreadyExists",
+                "the game already has a persistent play.",
+            );
+        }
         const game = await prisma.game.findUnique({
             where: { id: param.gameId },
             select: {
@@ -465,7 +467,20 @@ export class RunnerManager {
             },
             "new",
         );
-        return await this._run(runner, (r) => r.createPlay());
+        const playId = await this._run(runner, (r) => r.createPlay());
+        await prisma.game
+            .update({
+                where: { id: param.gameId },
+                data: { playCount: { increment: 1 } },
+            })
+            .catch((err) =>
+                console.warn(
+                    'failed to increment play count (gameId = "%s")',
+                    logSafe(param.gameId),
+                    err,
+                ),
+            );
+        return playId;
     }
 
     /**

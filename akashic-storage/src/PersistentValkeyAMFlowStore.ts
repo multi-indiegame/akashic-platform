@@ -257,14 +257,6 @@ export class PersistentValkeyAMFlowStore extends ValkeyAMFlowStore {
                 "no saved state was found.",
             );
         }
-        // WHY: 第 0 StartPoint は乱数のシードと開始時刻を持ち、これがないと再生できない。
-        // 書き込みに失敗していたときは記録がないものとして扱い、外部の控えから作り直させる
-        if (!saved.index.some((entry) => entry.frame === 0)) {
-            throw new PersistentPlayError(
-                "NoSavedState",
-                "the first startpoint was not found.",
-            );
-        }
         const { state } = saved;
         const usable = saved.index.filter((entry) =>
             isUsableStartPoint(entry, state.committedFrame),
@@ -272,6 +264,20 @@ export class PersistentValkeyAMFlowStore extends ValkeyAMFlowStore {
         const unusable = saved.index.filter(
             (entry) => !isUsableStartPoint(entry, state.committedFrame),
         );
+        // WHY: 書き込みの失敗や古い記録の削除が重なると、Valkey の記録だけでは
+        // 再生できないことがある。第 0 StartPoint (乱数のシードと開始時刻) と、
+        // そのあとの Tick が残る StartPoint の両方がなければ、記録がないものとして
+        // 扱い、外部の控えから作り直させる
+        const firstTickFrame = state.firstChunkIndex * chunkSize;
+        if (
+            !usable.some((entry) => entry.frame === 0) ||
+            !usable.some((entry) => entry.frame >= firstTickFrame)
+        ) {
+            throw new PersistentPlayError(
+                "NoSavedState",
+                "no startpoint to replay from was found.",
+            );
+        }
         await execAtomic(valkey, (batch) => {
             batch.del([tokensKey(playId)]);
             if (unusable.length > 0) {
@@ -509,11 +515,15 @@ export class PersistentValkeyAMFlowStore extends ValkeyAMFlowStore {
                     retainedPos = i;
                 }
             });
-            // WHY: storage が落ちて読み直すときは、確定フレームまでの Tick しか残らない。
-            // そこから再生できる StartPoint を消さない
+            // WHY: storage が落ちて読み直すときは、確定フレームまでの Tick と
+            // 書き込みが終わった StartPoint しか残らない。そこから再生できる
+            // StartPoint を消さない
             let committedPos = -1;
             index.forEach((entry, i) => {
-                if (isUsableStartPoint(entry, this._committedFrame)) {
+                if (
+                    isUsableStartPoint(entry, this._committedFrame) &&
+                    !this._pendingStartPoints.has(entry.id)
+                ) {
                     committedPos = i;
                 }
             });
