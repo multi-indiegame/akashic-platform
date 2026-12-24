@@ -18,6 +18,7 @@ import {
     validateGameZip,
     deleteContentDir,
     listGameZipExternals,
+    isPersistentGameZip,
     throwIfInvalidContentDir,
 } from "./content-utils";
 import { isWriteBlocked } from "./drain-state";
@@ -62,6 +63,7 @@ async function createGameRecord(
     contentId: number,
     iconPath: string,
     externals: string[],
+    persistent: boolean,
 ) {
     await prisma.game.create({
         data: {
@@ -71,6 +73,7 @@ async function createGameRecord(
             credit: param.credit,
             streaming: param.streaming,
             externalLaunch: param.externalLaunch === true,
+            persistent,
             versions: {
                 create: toContentCreateData(
                     contentId,
@@ -113,13 +116,20 @@ export async function registerContent(
             return validationErrGameZip;
         }
         const externals = await listGameZipExternals(gameZip);
+        const persistent = await isPersistentGameZip(gameZip);
         const iconPath = toIconPath(param.iconFile);
         const contentId = await allocateContentId();
         await throwIfInvalidContentDir(contentId);
         try {
             await deployGameZip(contentId, gameZip);
             await deployIconFile(contentId, iconPath, param.iconFile);
-            await createGameRecord(param, contentId, iconPath, externals);
+            await createGameRecord(
+                param,
+                contentId,
+                iconPath,
+                externals,
+                persistent,
+            );
             return {
                 ok: true,
                 contentId,

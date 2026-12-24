@@ -1,4 +1,5 @@
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { Worker } from "node:worker_threads";
 import type { PlayEndReason } from "@multi-indiegame/amflow-client-event-schema";
 import type {
@@ -8,6 +9,7 @@ import type {
 } from "@multi-indiegame/runner-ipc-schema";
 import type { ControlClient } from "./controlClient";
 import type { ExecResult } from "./execRunner";
+import type { PersistentResumeOptions } from "./persistentResume";
 import { formatLine } from "./logger";
 import type { LogSender } from "./logSender";
 import type {
@@ -19,6 +21,8 @@ import type { ScoreSender } from "./scoreSender";
 import type { TeamSender } from "./teamSender";
 
 const CHECK_INTERVAL_MS = 1000;
+const CYCLE_REPORT_ATTEMPTS = 3;
+const CYCLE_REPORT_RETRY_INTERVAL_MS = 1000;
 // WHY: 停止の中で worker がするのはゲームと storage との接続を閉じることだけ。
 // 記録とログはメインスレッドが送るので、ここで長く待つ理由はない
 const STOP_TIMEOUT_MS = 10000;
@@ -30,6 +34,7 @@ export interface PlayWorkerParameterObject {
     serverToken: string;
     stallTimeoutMs: number;
     maxHeapMb: number;
+    resumeOptions: PersistentResumeOptions;
 }
 
 type State = "idle" | "starting" | "running" | "stopping" | "ended";
@@ -49,6 +54,8 @@ export class PlayWorker {
     _logSender: LogSender;
     _scoreSender?: ScoreSender;
     _teamSender?: TeamSender;
+    _snapshotScoreSender?: ScoreSender;
+    _cycleEnded = false;
     _lastBeatAt = 0;
     _checkTimer?: NodeJS.Timeout;
     _checkingMemory = false;
@@ -60,10 +67,19 @@ export class PlayWorker {
         this._param = param;
         this._logSender = param.control.openLogSender(param.req.playId);
         if (param.req.scoreboard) {
-            this._scoreSender = param.control.openScoreSender(param.req.playId);
+            this._scoreSender = param.control.openScoreSender(
+                param.req.playId,
+                param.req.scoreboard.records,
+            );
         }
         if (param.req.team) {
             this._teamSender = param.control.openTeamSender(param.req.playId);
+        }
+        if (param.req.persistentExternal) {
+            this._snapshotScoreSender = param.control.openSnapshotScoreSender(
+                param.req.playId,
+                param.req.persistentExternal.snapshotRecords,
+            );
         }
     }
 
@@ -87,6 +103,7 @@ export class PlayWorker {
                     req: this._param.req,
                     serverUrl: this._param.serverUrl,
                     serverToken: this._param.serverToken,
+                    resumeOptions: this._param.resumeOptions,
                 } satisfies PlayWorkerData,
             },
         ));
@@ -186,6 +203,17 @@ export class PlayWorker {
             case "team":
                 this._teamSender?.update(message.teams);
                 break;
+            case "snapshotScore":
+                if (message.play) {
+                    this._snapshotScoreSender?.updatePlay(message.play);
+                }
+                for (const [playerId, patch] of message.players) {
+                    this._snapshotScoreSender?.updatePlayer(playerId, patch);
+                }
+                break;
+            case "cycleEnded":
+                this._reportCycleEnded();
+                break;
             case "playEnded":
                 this._reportPlayEnded(message.reason, message.origin);
                 break;
@@ -263,6 +291,36 @@ export class PlayWorker {
         }
     }
 
+    /**
+     * ゲームがサイクルの区切りを申告したことを akashic-server へ伝える。1 プレイで 1 回だけ伝える
+     */
+    _reportCycleEnded() {
+        if (this._cycleEnded) {
+            return;
+        }
+        this._cycleEnded = true;
+        void (async () => {
+            for (let attempt = 1; ; attempt++) {
+                try {
+                    await this._param.control.reportCycleEnded({
+                        playId: this.playId,
+                    });
+                    return;
+                } catch (err) {
+                    if (attempt >= CYCLE_REPORT_ATTEMPTS) {
+                        console.warn(
+                            "failed to notify control of cycle end",
+                            { playId: this.playId },
+                            err,
+                        );
+                        return;
+                    }
+                    await delay(CYCLE_REPORT_RETRY_INTERVAL_MS * attempt);
+                }
+            }
+        })();
+    }
+
     _reportPlayEnded(reason: PlayEndReason, origin: PlayEndOrigin) {
         this._param.control
             .reportPlayEnded({
@@ -291,10 +349,10 @@ export class PlayWorker {
     async _finish() {
         this._stopWorker();
         this._teamSender?.close();
-        let scoreDelivered = true;
-        if (this._scoreSender) {
-            scoreDelivered = await this._scoreSender.close();
-        }
+        const [scoreDelivered] = await Promise.all([
+            this._scoreSender?.close() ?? true,
+            this._snapshotScoreSender?.close(),
+        ]);
         // 未送出のログを送り切ってから応答する。ここまでのログが content-log に載る。
         await this._logSender.close();
         return scoreDelivered;

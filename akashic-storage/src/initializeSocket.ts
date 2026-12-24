@@ -81,6 +81,8 @@ const isReservedPlayerIdEvent = (event: Event): boolean => {
     );
 };
 
+const isNullPlayerIdEvent = (event: Event): boolean => event[2] == null;
+
 export const initializeSocket = (
     socket: Socket<ListenSchema, EmitSchema>,
     amfManager: AMFlowServerManager,
@@ -195,6 +197,13 @@ export const initializeSocket = (
             // WHY: これは拡張の仕様が課す義務ではなく、本サイト側の自主的な堅牢化。
             // 誰に何を許すかは実行基盤の裁量とされている
             if (!permission.writeTick && isReservedPlayerIdEvent(event)) {
+                return;
+            }
+            // playerId が null のイベントを active インスタンスが送ったものとみなす
+            // 慣習がニコ生マルチプレイゲームにあり、ゲームはそれを頼りに active だけが
+            // 計算した結果を受け取るため、tick 書き込み権限のない接続からは捨てる。
+            // 正規の passive インスタンスは自分の playerId を付けて送る
+            if (!permission.writeTick && isNullPlayerIdEvent(event)) {
                 return;
             }
             server!.sendEvent(event);

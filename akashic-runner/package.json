@@ -36,6 +36,7 @@
   "dependencies": {
     "@akashic/headless-driver": "^2.18.1",
     "@akashic/playlog": "^3.4.1",
+    "@multi-indiegame/akashic-persistent-plugin": "^1.0.0",
     "@multi-indiegame/akashic-scoreboard-plugin": "^1.0.0",
     "@multi-indiegame/akashic-team-plugin": "^1.0.0",
     "@multi-indiegame/playlog-client": "^2.0.1",

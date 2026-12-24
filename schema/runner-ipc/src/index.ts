@@ -36,6 +36,11 @@ export interface ScoreboardLimits {
  */
 export interface ScoreboardParameters {
     limits?: ScoreboardLimits;
+    /**
+     * これまでの記録。止めた常時起動型のプレイを続きから動かすときに渡す。
+     * runner はこの記録に差分を重ねて送る
+     */
+    records?: ScoreboardRecords;
 }
 
 /**
@@ -46,6 +51,26 @@ export interface ScoreboardUpdateRequest {
     /** 単調に増える通し番号。server は前回以下を捨てる */
     seq: number;
     records: ScoreboardRecords;
+}
+
+/**
+ * 常時起動型のプレイで `g.game.external.persistent` を生やすときに渡す設定。
+ */
+export interface PersistentExternalParameters {
+    /** スナップショット成績に課す上限。省略した項目は拡張ライブラリの既定値が使われる */
+    limits?: ScoreboardLimits;
+    /**
+     * これまでのスナップショット成績。止めたプレイを続きから動かすときに渡す。
+     * runner はこの記録に差分を重ねて送る
+     */
+    snapshotRecords?: ScoreboardRecords;
+}
+
+/**
+ * akashic-runner が akashic-server に対して送信する、ゲームがサイクルの区切りを申告したことの通知。
+ */
+export interface CycleEndedRequest {
+    playId: number;
 }
 
 export interface TeamMemberState {
@@ -74,6 +99,28 @@ export interface TeamUpdateRequest {
 }
 
 /**
+ * 常時起動型のプレイを最初から始める。
+ */
+export interface PersistentPlayNewStart {
+    type: "new";
+}
+
+/**
+ * 止めた常時起動型のプレイを続きから動かす。`StartPlayRequest#playToken` には
+ * akashic-storage が再開用に発行したアクティブ用の playToken を入れる。
+ */
+export interface PersistentPlayResume {
+    type: "resume";
+    /** 追いつくまで使う、書き込み権限のない playToken */
+    passivePlayToken: string;
+    /** akashic-storage に Tick が届いている最後のフレーム */
+    latestFrame: number;
+}
+
+export type PersistentPlayParameters =
+    PersistentPlayNewStart | PersistentPlayResume;
+
+/**
  * akashic-server が akashic-runner に対して送信するプレイ実行開始要求。
  */
 export interface StartPlayRequest {
@@ -95,6 +142,15 @@ export interface StartPlayRequest {
      * チームの所属を受け取るか。省略すると `g.game.external.team` を生やさない。
      */
     team?: boolean;
+    /**
+     * 常時起動型のプレイなら指定する。
+     */
+    persistent?: PersistentPlayParameters;
+    /**
+     * 常時起動型のプレイで、サイクルの区切りとスナップショット成績を受け取るなら指定する。
+     * 省略すると `g.game.external.persistent` を生やさない。
+     */
+    persistentExternal?: PersistentExternalParameters;
 }
 
 /**

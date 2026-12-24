@@ -37,26 +37,18 @@ export async function GET(req: NextRequest) {
           }
         : undefined;
 
-    const filtersUserId: Awaited<
-        NonNullable<Parameters<typeof prisma.game.findMany>[0]>["where"]
-    > = userId
-        ? {
-              publisherId: userId,
-          }
-        : undefined;
+    // 常時起動型のゲームは部屋を作らずに遊ぶため、部屋を作る画面の一覧からは外す
+    const roomOnly = req.nextUrl.searchParams.get("roomOnly") === "1";
+
+    const conditions = [
+        containsKeyword,
+        userId ? { publisherId: userId } : undefined,
+        roomOnly ? { persistent: false } : undefined,
+    ].filter((c) => c != null);
 
     const where: Awaited<
         NonNullable<Parameters<typeof prisma.game.findMany>[0]>["where"]
-    > =
-        containsKeyword && filtersUserId
-            ? {
-                  AND: [containsKeyword, filtersUserId],
-              }
-            : containsKeyword
-              ? containsKeyword
-              : filtersUserId
-                ? filtersUserId
-                : undefined;
+    > = conditions.length > 0 ? { AND: conditions } : undefined;
 
     const result = await prisma.game.findMany({
         take: limits,
@@ -71,6 +63,7 @@ export async function GET(req: NextRequest) {
             description: true,
             credit: true,
             streaming: true,
+            persistent: true,
             playCount: true,
             publisher: {
                 select: {
@@ -111,6 +104,7 @@ export async function GET(req: NextRequest) {
                     description,
                     credit,
                     streaming,
+                    persistent,
                     playCount,
                     publisher,
                     versions,
@@ -133,6 +127,7 @@ export async function GET(req: NextRequest) {
                         contentId: versions[0].id,
                         isFavorited: favoritedGameIds.has(id),
                         hasScoreboard: hasScoreboard(versions[0]),
+                        persistent,
                         createdAt,
                         updatedAt: versions[0].updatedAt,
                     }) satisfies GameInfo,

@@ -256,10 +256,30 @@ export default function HelpPage() {
                             でも投稿できますが、今後サポートを終了する可能性があるため{" "}
                             <code>environment.nicolive</code>{" "}
                             への書き換えをおすすめします。
+                            <br />
+                            常時起動型のゲームは、
+                            <code>"multi_persistent"</code>{" "}
+                            だけを指定します。ほかのモードと一緒には指定できません。
+                        </ListItem>
+                        <ListItem disableGutters sx={{ display: "list-item" }}>
+                            常時起動型のゲームは、ゲームごとに 1
+                            つの部屋を投稿者の名義で動かし続けます。プレイヤーは部屋を作らず、ゲームページの「参加する」から入ります。時間の制限はなく、参加者がいなくなっても終わりません。
+                            <br />
+                            投稿者はゲームページの「部屋の管理」から、ゲームを始める・止める・再開する・最初からやり直すことができます。止めると参加者は切断され、再開すると止めたところから続きを動かします。
+                            <br />
+                            続きから動かすため、ゲームは{" "}
+                            <code>g.game.requestSaveSnapshot()</code>{" "}
+                            で定期的にスナップショットを保存し、起動時に渡されるスナップショットから状態を戻せるように作ってください。スナップショットが
+                            30
+                            分保存されないと、ゲームを止めて投稿者に通知します。メンテナンスや障害で止まったときも、続きから動かします。
+                            <br />
+                            バージョンを更新しても、動いている部屋は始めたときのバージョンのまま動きます。最初からやり直したときと、サイクルが区切られたときに、最新のバージョンに切り替わります。
+                            <br />
+                            実行ログは一定の期間ごとに区切って保存し、動いている間もログ一覧から読めます。
                         </ListItem>
                         <ListItem disableGutters sx={{ display: "list-item" }}>
                             <code>environment.external</code>: "coe"、
-                            "coeLimited"、"instanceStorageLimited"、"playerBan"、"scoreboard"
+                            "coeLimited"、"instanceStorageLimited"、"persistent"、"playerBan"、"scoreboard"
                             および "team" に対応。
                         </ListItem>
                         <ListItem disableGutters sx={{ display: "list-item" }}>
@@ -323,6 +343,35 @@ export default function HelpPage() {
                                 }}
                             >
                                 @multi-indiegame/akashic-scoreboard
+                            </Button>
+                        </ListItem>
+                        <ListItem disableGutters sx={{ display: "list-item" }}>
+                            "persistent"
+                            は、常時起動型のゲームから、サイクルの区切りとスナップショット成績を本サイトへ申告するための拡張です。
+                            コンテンツに{" "}
+                            <code>@multi-indiegame/akashic-persistent</code>{" "}
+                            を組み込むと利用できます。
+                            <br />
+                            サイクルの区切りを申告すると、その時点の部屋を終えて記録を確定し、最新のバージョンで新しい部屋を最初から動かします。参加者には新しい部屋へ参加し直すよう案内します。
+                            "scoreboard" と組み合わせると、1 サイクルの記録が 1
+                            回のプレイの記録として統計に載ります。
+                            <br />
+                            スナップショット成績は、ゲームが申告した最新の値を、ゲームページの「いまの記録」に表示します。値は申告のたびに上書きし、推移は残しません。プレイヤーごとの値は、名前で参加したプレイヤーの分だけ表示します。
+                            <br />
+                            どちらも、サーバーで動いているゲーム（アクティブインスタンス）からの申告だけを受け付けます。
+                            <br />
+                            <Button
+                                component={Link}
+                                endIcon={<OpenInNew />}
+                                href="https://github.com/multi-indiegame/akashic-persistent"
+                                target="_blank"
+                                rel="noreferrer"
+                                sx={{
+                                    textTransform: "none",
+                                    color: theme.palette.primary.light,
+                                }}
+                            >
+                                @multi-indiegame/akashic-persistent
                             </Button>
                         </ListItem>
                         <ListItem disableGutters sx={{ display: "list-item" }}>

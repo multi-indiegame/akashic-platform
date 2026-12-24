@@ -2,6 +2,7 @@ import process from "node:process";
 import { installConsoleOverride } from "./logger";
 import { ControlClient } from "./controlClient";
 import { ExecManager } from "./execManager";
+import { defaultPersistentResumeOptions } from "./execRunner";
 import { HttpServer } from "./httpServer";
 import { Watchdog } from "./watchdog";
 
@@ -15,6 +16,23 @@ const playStallTimeoutMs = parseInt(
     process.env.PLAY_STALL_TIMEOUT_MS ?? "15000",
 );
 const playMaxHeapMb = parseInt(process.env.PLAY_MAX_HEAP_MB ?? "512");
+const persistentPlayMaxHeapMb = parseInt(
+    process.env.PERSISTENT_PLAY_MAX_HEAP_MB ?? playMaxHeapMb.toString(),
+);
+const resumeOptions = {
+    catchUpTimeoutMs: parseInt(
+        process.env.PERSISTENT_CATCH_UP_TIMEOUT_MS ??
+            defaultPersistentResumeOptions.catchUpTimeoutMs.toString(),
+    ),
+    maxSteps: parseInt(
+        process.env.PERSISTENT_CATCH_UP_MAX_STEPS ??
+            defaultPersistentResumeOptions.maxSteps.toString(),
+    ),
+    tickCheckTimeoutMs: parseInt(
+        process.env.PERSISTENT_TICK_CHECK_TIMEOUT_MS ??
+            defaultPersistentResumeOptions.tickCheckTimeoutMs.toString(),
+    ),
+};
 
 const control = new ControlClient(serverUrl, serverRunnerApiToken);
 const watchdog = new Watchdog(stallTimeoutMs);
@@ -24,6 +42,8 @@ const manager = new ExecManager({
     serverToken: serverRunnerApiToken,
     stallTimeoutMs: playStallTimeoutMs,
     maxHeapMb: playMaxHeapMb,
+    persistentMaxHeapMb: persistentPlayMaxHeapMb,
+    resumeOptions,
     onChange: (playIds) => watchdog.setPlays(playIds),
 });
 const http = new HttpServer({ manager, apiToken: runnerServerApiToken });

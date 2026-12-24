@@ -26,6 +26,7 @@ import {
     VideocamOff,
     Add,
     InfoOutlined,
+    MeetingRoom,
     Leaderboard,
     RateReview,
 } from "@mui/icons-material";
@@ -46,6 +47,21 @@ function formatDate(date?: Date): string {
     }
 }
 
+function closedMessage(
+    persistentStatus?: "PAUSED" | "CLOSED",
+    currentPlayId?: number,
+): string {
+    if (persistentStatus === "PAUSED") {
+        return "このゲームは止まっています。再開したら、このページを開き直すと参加できます。";
+    }
+    if (persistentStatus === "CLOSED") {
+        return currentPlayId != null
+            ? "このゲームは一区切りして、新しいゲームが始まっています。"
+            : "このゲームは終了しています。";
+    }
+    return "この部屋はすでに終了しています。";
+}
+
 export function ClosedPlayView({
     playName,
     isLimited,
@@ -53,6 +69,8 @@ export function ClosedPlayView({
     chatEnabled,
     createdAt,
     endedAt,
+    persistentStatus,
+    currentPlayId,
     gameMaster,
     game,
     user,
@@ -63,6 +81,8 @@ export function ClosedPlayView({
     chatEnabled: boolean;
     createdAt: Date;
     endedAt?: Date;
+    persistentStatus?: "PAUSED" | "CLOSED";
+    currentPlayId?: number;
     gameMaster: {
         userId?: string;
         name: string;
@@ -77,8 +97,25 @@ export function ClosedPlayView({
     return (
         <Container maxWidth="md" sx={{ mt: 2 }}>
             <Stack spacing={2}>
-                <Alert severity="info" variant="outlined">
-                    この部屋はすでに終了しています。
+                <Alert
+                    severity="info"
+                    variant="outlined"
+                    action={
+                        currentPlayId != null && (
+                            <Button
+                                startIcon={<MeetingRoom />}
+                                component={Link}
+                                href={`/play/${currentPlayId}`}
+                                variant="outlined"
+                                sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
+                            >
+                                参加する
+                            </Button>
+                        )
+                    }
+                    sx={{ alignItems: "center" }}
+                >
+                    {closedMessage(persistentStatus, currentPlayId)}
                 </Alert>
                 <Stack direction="row">
                     <Button
@@ -235,17 +272,19 @@ export function ClosedPlayView({
                                         {formatDate(createdAt)}
                                     </Typography>
                                 </Stack>
-                                <Stack direction="row" spacing={1}>
-                                    <Typography
-                                        variant="body2"
-                                        color="textSecondary"
-                                    >
-                                        終了
-                                    </Typography>
-                                    <Typography variant="body2">
-                                        {formatDate(endedAt)}
-                                    </Typography>
-                                </Stack>
+                                {persistentStatus !== "PAUSED" && (
+                                    <Stack direction="row" spacing={1}>
+                                        <Typography
+                                            variant="body2"
+                                            color="textSecondary"
+                                        >
+                                            終了
+                                        </Typography>
+                                        <Typography variant="body2">
+                                            {formatDate(endedAt)}
+                                        </Typography>
+                                    </Stack>
+                                )}
                             </Stack>
                         </Stack>
                     </CardContent>
@@ -386,18 +425,22 @@ export function ClosedPlayView({
                                     ...verticalButtonSx,
                                 }}
                             >
-                                <Button
-                                    startIcon={<Add />}
-                                    variant="outlined"
-                                    onClick={() => setCreateDialogOpen(true)}
-                                    sx={{
-                                        borderColor:
-                                            theme.palette.primary.light,
-                                        color: theme.palette.primary.light,
-                                    }}
-                                >
-                                    部屋を作る
-                                </Button>
+                                {!game.persistent && (
+                                    <Button
+                                        startIcon={<Add />}
+                                        variant="outlined"
+                                        onClick={() =>
+                                            setCreateDialogOpen(true)
+                                        }
+                                        sx={{
+                                            borderColor:
+                                                theme.palette.primary.light,
+                                            color: theme.palette.primary.light,
+                                        }}
+                                    >
+                                        部屋を作る
+                                    </Button>
+                                )}
                                 <Button
                                     startIcon={<InfoOutlined />}
                                     component={Link}

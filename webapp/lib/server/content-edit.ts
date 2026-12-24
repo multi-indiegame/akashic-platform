@@ -23,6 +23,7 @@ import {
     s3KeyPrefix,
     contentTypeFromName,
     listGameZipExternals,
+    isPersistentGameZip,
     parseRequiredExternals,
     toContentCreateData,
 } from "./content-utils";
@@ -260,6 +261,21 @@ export async function editContent(
             const validationErrGameZip = await validateGameZip(gameZip);
             if (validationErrGameZip) {
                 return validationErrGameZip;
+            }
+            const { persistent } = await prisma.game.findUniqueOrThrow({
+                select: { persistent: true },
+                where: { id: param.gameId },
+            });
+            if ((await isPersistentGameZip(gameZip)) !== persistent) {
+                console.warn(
+                    'rejected edit (reason = "PersistentModeChanged", gameId = "%s")',
+                    logSafe(param.gameId),
+                );
+                return {
+                    ok: false,
+                    reason: "PersistentModeChanged",
+                    persistent,
+                };
             }
             const externals = await listGameZipExternals(gameZip);
             const requiredExternals =

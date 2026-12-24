@@ -53,6 +53,10 @@ export interface GameInfo {
     titleCredits?: { name: string; credit: string }[];
     /** コンテンツが scoreboard を宣言しているか。統計の入口を出すかを決める。 */
     hasScoreboard: boolean;
+    /** 常時起動型のゲームか。部屋は作れず、ゲームごとに 1 つの部屋に参加する */
+    persistent: boolean;
+    /** 常時起動型のゲームの、動いているか止めてある部屋。ゲーム詳細でのみ設定される */
+    persistentPlay?: PersistentPlayInfo;
     /** 外部プラットフォームでの起動を許可しているか。ゲーム詳細でのみ設定される */
     externalLaunch?: boolean;
     /**
@@ -62,6 +66,45 @@ export interface GameInfo {
     externals?: ContentExternalInfo[];
     createdAt: Date;
     updatedAt: Date;
+}
+
+/** スナップショット成績の値。ゲームが申告した値をそのまま持つ */
+export type SnapshotScoreValue = number | string | boolean;
+
+export interface SnapshotScoreEntry {
+    key: string;
+    value: SnapshotScoreValue;
+}
+
+export interface SnapshotScorePlayer {
+    /** ミュート・通報で相手を指すトークン。統計の ScoreEntry.subject と同じ形 */
+    subject: string;
+    name: string;
+    userId?: string;
+    iconURL?: string;
+    values: SnapshotScoreEntry[];
+}
+
+/**
+ * 常時起動型のゲームが申告した最新の成績。掲載に同意したプレイヤーの分だけ持つ
+ */
+export interface SnapshotScore {
+    playId: number;
+    status: "ACTIVE" | "PAUSED";
+    updatedAt: Date;
+    play: SnapshotScoreEntry[];
+    players: SnapshotScorePlayer[];
+}
+
+const snapshotScoreErrReasons = ["InvalidParams", "NotFound"] as const;
+export type SnapshotScoreErrorType = (typeof snapshotScoreErrReasons)[number];
+export type SnapshotScoreResponse =
+    | { ok: true; data: { score?: SnapshotScore } }
+    | { ok: false; reason: SnapshotScoreErrorType };
+
+export interface PersistentPlayInfo {
+    id: number;
+    status: "ACTIVE" | "PAUSED";
 }
 
 export interface ContentExternalInfo {
@@ -151,6 +194,20 @@ export interface ContentLogInfo {
     crashed: boolean;
     errorLogged: boolean;
     clientLogCount: number;
+    status: "ACTIVE" | "PAUSED" | "CLOSED";
+    /** 常時起動型の部屋のログの区切り。新しい順 */
+    segments?: ContentLogSegmentInfo[];
+}
+
+export interface ContentLogSegmentInfo {
+    id: number;
+    startedAt: Date;
+    /** 書いている途中の区切りでは null */
+    endedAt: Date | null;
+    uploadedAt: Date | null;
+    deletedAt: Date | null;
+    crashed: boolean;
+    errorLogged: boolean;
 }
 
 export interface ContentLogEntry {
@@ -267,7 +324,12 @@ export type ReportTargetInput =
     | { kind: "message"; source: ReportSource; messageId: number }
     | { kind: "play"; playId: number }
     | { kind: "user"; userId: string }
-    | { kind: "scoreSubject"; gameId: number; subject: string };
+    | {
+          kind: "scoreSubject";
+          gameId: number;
+          subject: string;
+          source?: ScoreSubjectSource;
+      };
 
 export type ReportFormState = {
     ok: boolean;
@@ -461,6 +523,7 @@ export const supportedExternalPlugins = [
     "coe",
     "coeLimited",
     "instanceStorageLimited",
+    "persistent",
     "playerBan",
     "scoreboard",
     "team",
@@ -470,6 +533,13 @@ export const supportedAkashicModes: NicoliveSupportedModes[] = [
     "multi",
     "multi_admission",
 ];
+/**
+ * 常時起動型のゲームを宣言するモード。
+ *
+ * WHY: 本サイトの固定部屋でしか意図どおりに動かないため、ほかのモードとは
+ * 併記させない。ほかの実行基盤は未対応のモードとして起動を断る
+ */
+export const persistentAkashicMode = "multi_persistent";
 
 const contentErrReasons = [
     "InvalidParams",
@@ -480,6 +550,7 @@ const contentErrReasons = [
     "MissingMode",
     "UnsupportedMode",
     "ExternalLimitExceeded",
+    "PersistentModeChanged",
     "GameFileTooLarge",
     "IconFileTooLarge",
     "Unauthorized",
@@ -490,7 +561,16 @@ export type ContentErrorType = (typeof contentErrReasons)[number];
 export type ContentErrorResponse =
     | {
           ok: false;
-          reason: Exclude<ContentErrorType, GameJsonEnvironmentError["reason"]>;
+          reason: Exclude<
+              ContentErrorType,
+              GameJsonEnvironmentError["reason"] | "PersistentModeChanged"
+          >;
+      }
+    | {
+          ok: false;
+          reason: "PersistentModeChanged";
+          /** 投稿済みのゲームが常時起動型か */
+          persistent: boolean;
       }
     | ({ ok: false } & GameJsonEnvironmentError);
 export type ContentResponse =
@@ -583,6 +663,12 @@ export interface ScoreEntry {
     at?: Date;
 }
 
+/**
+ * ミュート・通報の相手をどの一覧から指したか。stats は統計のランキング、
+ * snapshot は常時起動型ゲームのいまの記録
+ */
+export type ScoreSubjectSource = "stats" | "snapshot";
+
 /** 統計の主体のモデレーション状態を 1 回に問い合わせられる数 */
 export const STATS_MODERATION_TOKEN_MAX = 200;
 
@@ -660,6 +746,44 @@ export type GameStatsResponse =
 export type GameResponse =
     { ok: true; data: GameInfo } | { ok: false; reason: GameErrorType };
 
+export const persistentPauseReasons = [
+    "OWNER",
+    "MAINTENANCE",
+    "GAME_ERROR",
+    "STALLED",
+    "STORAGE_DOWN",
+    "RUNNER_DOWN",
+    "RESUME_FAILED",
+] as const;
+export type PersistentPauseReason = (typeof persistentPauseReasons)[number];
+
+/**
+ * 常時起動型のゲームの、動いているか止めてある部屋。投稿者が管理に使う
+ */
+export interface PersistentPlayDetail {
+    id: number;
+    status: "ACTIVE" | "PAUSED";
+    pauseReason?: PersistentPauseReason;
+    pausedAt?: Date;
+    createdAt: Date;
+    playName: string;
+    requireSignIn: boolean;
+    chatEnabled: boolean;
+    /** 最新ではないバージョンで動いているか */
+    outdated: boolean;
+}
+
+const persistentPlayStatusErrReasons = [
+    "InvalidParams",
+    "NotFound",
+    "Forbidden",
+] as const;
+export type PersistentPlayStatusErrorType =
+    (typeof persistentPlayStatusErrReasons)[number];
+export type PersistentPlayStatusResponse =
+    | { ok: true; data: { play?: PersistentPlayDetail } }
+    | { ok: false; reason: PersistentPlayStatusErrorType };
+
 const favoriteErrReasons = ["Unauthorized", "InternalError"] as const;
 export type FavoriteErrorType = (typeof favoriteErrReasons)[number];
 export type FavoriteListResponse =
@@ -711,12 +835,17 @@ export interface ActivePlayViewInfo extends BasePlayViewInfo {
     width: number;
     height: number;
     external: string[];
-    remainingMs: number;
-    expiresAt: number;
+    /** 常時起動型の部屋には時間の制限がないので設定されない */
+    remainingMs?: number;
+    expiresAt?: number;
 }
 
 export interface ClosedPlayViewInfo extends BasePlayViewInfo {
     endedAt?: Date;
+    /** 常時起動型の部屋で、止めてあるか終わったか */
+    persistentStatus?: "PAUSED" | "CLOSED";
+    /** 常時起動型のゲームで、いま参加できる部屋。この部屋とは別のときだけ設定される */
+    currentPlayId?: number;
 }
 
 export type PlayResponse =

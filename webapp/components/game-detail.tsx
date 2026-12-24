@@ -14,7 +14,14 @@ import {
     Typography,
     useTheme,
 } from "@mui/material";
-import { Leaderboard, Add, Settings, Article } from "@mui/icons-material";
+import {
+    Leaderboard,
+    Add,
+    Settings,
+    Article,
+    MeetingRoom,
+    PauseCircleOutlined,
+} from "@mui/icons-material";
 import { FeedbackPost, GameInfo, User } from "@/lib/types";
 import { verticalButtonSx } from "@/lib/client/theme";
 import { FeedbackPanel } from "./feedback-panel";
@@ -24,6 +31,8 @@ import { UserInline } from "./user-inline";
 import { renderTextWithLinks } from "./text-with-links";
 import { PlayCreateDialog } from "./play-create-dialog";
 import { FavoriteButton } from "./favorite-button";
+import { PersistentPlayPanel } from "./persistent-play-panel";
+import { SnapshotScorePanel } from "./snapshot-score-panel";
 
 export function GameDetail({
     gameInfo,
@@ -147,18 +156,45 @@ export function GameDetail({
                                         ...verticalButtonSx,
                                     }}
                                 >
-                                    <Button
-                                        startIcon={<Add />}
-                                        variant="outlined"
-                                        onClick={handleOpenCreateDialog}
-                                        sx={{
-                                            borderColor:
-                                                theme.palette.primary.light,
-                                            color: theme.palette.primary.light,
-                                        }}
-                                    >
-                                        部屋を作る
-                                    </Button>
+                                    {!gameInfo.persistent ? (
+                                        <Button
+                                            startIcon={<Add />}
+                                            variant="outlined"
+                                            onClick={handleOpenCreateDialog}
+                                            sx={{
+                                                borderColor:
+                                                    theme.palette.primary.light,
+                                                color: theme.palette.primary
+                                                    .light,
+                                            }}
+                                        >
+                                            部屋を作る
+                                        </Button>
+                                    ) : gameInfo.persistentPlay?.status ===
+                                      "ACTIVE" ? (
+                                        <Button
+                                            startIcon={<MeetingRoom />}
+                                            variant="outlined"
+                                            component={Link}
+                                            href={`/play/${gameInfo.persistentPlay.id}`}
+                                            sx={{
+                                                borderColor:
+                                                    theme.palette.primary.light,
+                                                color: theme.palette.primary
+                                                    .light,
+                                            }}
+                                        >
+                                            参加する
+                                        </Button>
+                                    ) : (
+                                        <Button
+                                            startIcon={<PauseCircleOutlined />}
+                                            variant="outlined"
+                                            disabled
+                                        >
+                                            停止中
+                                        </Button>
+                                    )}
                                     {gameInfo.hasScoreboard && (
                                         <Button
                                             startIcon={<Leaderboard />}
@@ -222,6 +258,22 @@ export function GameDetail({
                 </CardContent>
             </Card>
 
+            {isPublisher && gameInfo.persistent && (
+                <Box id="persistent" sx={{ mt: 3 }}>
+                    <PersistentPlayPanel
+                        gameId={gameInfo.id}
+                        gameTitle={gameInfo.title}
+                    />
+                </Box>
+            )}
+
+            {gameInfo.persistent && (
+                <SnapshotScorePanel
+                    gameId={gameInfo.id}
+                    title={gameInfo.title}
+                />
+            )}
+
             {gameInfo.hasScoreboard && (
                 <Box id="stats" sx={{ mt: 3 }}>
                     <Stack
@@ -253,13 +305,15 @@ export function GameDetail({
                     onRefresh={onRefresh}
                 />
             </Box>
-            <PlayCreateDialog
-                open={createDialogOpen}
-                onClose={handleCloseCreateDialog}
-                game={gameInfo}
-                user={user}
-                afterCreate={{ action: "navigate" }}
-            />
+            {!gameInfo.persistent && (
+                <PlayCreateDialog
+                    open={createDialogOpen}
+                    onClose={handleCloseCreateDialog}
+                    game={gameInfo}
+                    user={user}
+                    afterCreate={{ action: "navigate" }}
+                />
+            )}
         </Container>
     );
 }

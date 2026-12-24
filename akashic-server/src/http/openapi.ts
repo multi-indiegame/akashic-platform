@@ -531,7 +531,7 @@ export const openapi = {
                 summary:
                     "[internal] Receive in-progress scoreboard records from akashic-runner (X-Akashic-Internal-Token = SERVER_RUNNER_API_TOKEN)",
                 description:
-                    "akashic-runner が投稿スクリプトから受け取った記録を送出する。 差分ではなくそのプレイの記録の全体が毎回送られ、 akashic-server はメモリ上の内容を置き換える。 確定は終了処理でまとめて行うため、この呼び出しでは永続化しない。 どのコンテンツの記録かはリクエストから受け取らず、 akashic-server が playId から決める。",
+                    "akashic-runner が投稿スクリプトから受け取った記録を送出する。 差分ではなくそのプレイの記録の全体が毎回送られ、 akashic-server はメモリ上の内容を置き換える。 確定は終了処理でまとめて行うため、この呼び出しでは永続化しない。 常時起動型のプレイでは、 1 分ごとと止めるときに DB へ控える。 どのコンテンツの記録かはリクエストから受け取らず、 akashic-server が playId から決める。",
                 requestBody: {
                     required: true,
                     content: {
@@ -744,6 +744,128 @@ export const openapi = {
                 },
             },
         },
+        "/internal/persistent/snapshot-score": {
+            post: {
+                summary:
+                    "[internal] Receive the snapshot score of a persistent play from akashic-runner (X-Akashic-Internal-Token = SERVER_RUNNER_API_TOKEN)",
+                description:
+                    "akashic-runner が投稿スクリプトから受け取ったスナップショット成績を送出する。 差分ではなくそのプレイの記録の全体が毎回送られ、 akashic-server は DB の内容を置き換える。 プレイを閉じると削除する。",
+                requestBody: {
+                    required: true,
+                    content: {
+                        "application/json": {
+                            schema: {
+                                $ref: "#/components/schemas/ScoreboardUpdateRequest",
+                            },
+                        },
+                    },
+                },
+                responses: {
+                    "200": {
+                        description: "OK",
+                        content: {
+                            "application/json": {
+                                schema: {
+                                    $ref: "#/components/schemas/OkResponse",
+                                },
+                            },
+                        },
+                    },
+                    "400": {
+                        description: "Bad Request",
+                        content: {
+                            "application/json": {
+                                schema: {
+                                    $ref: "#/components/schemas/ErrorResponse",
+                                },
+                            },
+                        },
+                    },
+                    "401": {
+                        description: "Unauthorized",
+                        content: {
+                            "application/json": {
+                                schema: {
+                                    $ref: "#/components/schemas/ErrorResponse",
+                                },
+                            },
+                        },
+                    },
+                    "404": {
+                        description:
+                            "Not Found (unknown playId, not a persistent play, the content does not declare persistent, or the play is already ending)",
+                        content: {
+                            "application/json": {
+                                schema: {
+                                    $ref: "#/components/schemas/ErrorResponse",
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+        "/internal/persistent/cycle-ended": {
+            post: {
+                summary:
+                    "[internal] Receive the end of a cycle declared by a persistent game (X-Akashic-Internal-Token = SERVER_RUNNER_API_TOKEN)",
+                description:
+                    "常時起動型のゲームがサイクルの区切りを申告したことを伝える。 akashic-server はすぐに応答し、 そのプレイを閉じて記録を確定してから、 最新のバージョンで新しいプレイを最初から動かす。 2 回目以降の申告は何もしない。",
+                requestBody: {
+                    required: true,
+                    content: {
+                        "application/json": {
+                            schema: {
+                                $ref: "#/components/schemas/CycleEndedRequest",
+                            },
+                        },
+                    },
+                },
+                responses: {
+                    "200": {
+                        description: "OK",
+                        content: {
+                            "application/json": {
+                                schema: {
+                                    $ref: "#/components/schemas/OkResponse",
+                                },
+                            },
+                        },
+                    },
+                    "400": {
+                        description: "Bad Request",
+                        content: {
+                            "application/json": {
+                                schema: {
+                                    $ref: "#/components/schemas/ErrorResponse",
+                                },
+                            },
+                        },
+                    },
+                    "401": {
+                        description: "Unauthorized",
+                        content: {
+                            "application/json": {
+                                schema: {
+                                    $ref: "#/components/schemas/ErrorResponse",
+                                },
+                            },
+                        },
+                    },
+                    "404": {
+                        description:
+                            "Not Found (unknown playId, not a persistent play, the content does not declare persistent, or the play is already ending)",
+                        content: {
+                            "application/json": {
+                                schema: {
+                                    $ref: "#/components/schemas/ErrorResponse",
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
         "/internal/play-ended": {
             post: {
                 summary:
@@ -856,7 +978,9 @@ export const openapi = {
             },
             RemainingResponse: {
                 type: "object",
-                required: ["ok", "remainingMs", "expiresAt"],
+                description:
+                    "動いている常時起動型のプレイには時間の制限がないので、 remainingMs と expiresAt を含まない。",
+                required: ["ok"],
                 properties: {
                     ok: { type: "boolean" },
                     remainingMs: { type: "integer", format: "int64" },
@@ -955,6 +1079,13 @@ export const openapi = {
                     records: {
                         $ref: "#/components/schemas/ScoreboardRecords",
                     },
+                },
+            },
+            CycleEndedRequest: {
+                type: "object",
+                required: ["playId"],
+                properties: {
+                    playId: { type: "integer", format: "int32" },
                 },
             },
             TeamUpdateRequest: {

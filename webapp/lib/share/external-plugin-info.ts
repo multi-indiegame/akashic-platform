@@ -34,6 +34,10 @@ export const externalPluginInfos: Record<string, ExternalPluginInfo> = {
             "サービス側に投稿されたコメントをゲーム内に表示するプラグインです。ゲーム内で g.game.external.namagameComment の存在で条件分岐していれば任意でOK。",
         url: "https://akashic-games.github.io/shin-ichiba/multi/comment.html",
     },
+    persistent: {
+        description:
+            "常時起動型のゲームで、サイクルの区切りとスナップショット成績をサービスに伝えるプラグインです。常時起動型ではないゲームでは使えません。",
+    },
     playerBan: {
         description:
             "サービスと連動してプレイヤーをゲームから追放するプラグインです。(@multi-indiegame/akashic-player-ban)",

@@ -30,6 +30,7 @@ const errReasons = [
     "InvalidParams",
     "Drain",
     "GuestRoomLimitExceeded",
+    "PersistentGame",
     "InternalError",
 ] as const;
 export type RegisterPlayErrorType = (typeof errReasons)[number];
@@ -74,12 +75,18 @@ export async function registerPlay({
             reason: "InvalidParams",
         };
     }
+    if (await isPersistentContent(contentId)) {
+        return {
+            ok: false,
+            reason: "PersistentGame",
+        };
+    }
     if (!gmUserId) {
         const guestPlayCount = await prisma.play.count({
             where: {
                 gameMasterId,
                 gmUserId: null,
-                isActive: true,
+                status: "ACTIVE",
             },
         });
         if (guestPlayCount >= GUEST_ROOM_LIMIT) {
@@ -168,6 +175,14 @@ export async function registerPlay({
             reason: "InternalError",
         };
     }
+}
+
+async function isPersistentContent(contentId: number) {
+    const content = await prisma.content.findUnique({
+        select: { game: { select: { persistent: true } } },
+        where: { id: contentId },
+    });
+    return content?.game.persistent ?? false;
 }
 
 async function fetchDefaultPlayName(contentId: number) {

@@ -26,14 +26,14 @@ export async function authorizePlayViewer(playId: number): Promise<
         where: { id: playId },
         select: {
             id: true,
-            isActive: true,
+            status: true,
             chatEnabled: true,
             gameMasterId: true,
             gmUserId: true,
             content: { select: { gameId: true } },
         },
     });
-    if (!play?.isActive) {
+    if (play?.status !== "ACTIVE") {
         return { ok: false, reason: "NotFound" };
     }
     const user = await getAuth();

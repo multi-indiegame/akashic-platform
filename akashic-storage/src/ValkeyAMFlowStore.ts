@@ -64,17 +64,19 @@ const withValkeySpan = <T>(
         },
     );
 
-interface ValkeyAMFlowStoreParameterObject {
+export interface ValkeyAMFlowStoreParameterObject {
     valkey: GlideClusterClient;
     playId: string;
     chunkSize: number;
     memoryRetentionMs: number;
 }
 
-interface StartPointIndexEntry {
+export interface StartPointIndexEntry {
     id: number;
     frame: number;
     timestamp: number;
+    /** storage が受け取った時刻 (ミリ秒) */
+    putAt: number;
 }
 
 interface RetainedChunk {
@@ -130,9 +132,7 @@ export class ValkeyAMFlowStore extends AMFlowStoreBase {
             "valkey.authenticate",
             { "db.system": "valkey", "play.id": this.playId, "db.op": "get" },
             async () => {
-                const permissionType = await this._valkey.get(
-                    genKey(ValkeyKey.Token, this._hashPlayId, token),
-                );
+                const permissionType = await this._readTokenPermission(token);
                 if (!permissionType) {
                     throw new BadRequestError("invalid token");
                 }
@@ -154,6 +154,7 @@ export class ValkeyAMFlowStore extends AMFlowStoreBase {
 
     private _updateState(tickPack: TickPack) {
         let frame: number;
+        let events: Event[] = [];
 
         if (convertTickPack.isNumber(tickPack)) {
             if (tickPack <= this._latestTickFrame) {
@@ -173,55 +174,57 @@ export class ValkeyAMFlowStore extends AMFlowStoreBase {
                 return false;
             }
             frame = tickPack[TickIndex.Frame];
-            const events = tickPack[TickIndex.Events];
-            if (events) {
-                const unfilteredEvents = events.filter(
-                    (event) =>
-                        !(
-                            event[EventIndex.EventFlags] &
-                            EventFlagsMask.Transient
-                        ),
-                );
-                if (unfilteredEvents.length > 0) {
-                    this._appendTick(frame, unfilteredEvents);
-                }
-            }
+            events = (tickPack[TickIndex.Events] ?? []).filter(
+                (event) =>
+                    !(event[EventIndex.EventFlags] & EventFlagsMask.Transient),
+            );
         } else {
             return false;
         }
 
+        // イベントのない Tick でもチャンクの境目を進める。常時起動型では
+        // チャンクを閉じるときに「Tick がすべて揃っている最後のフレーム」を
+        // 書き残すので、イベントのない時間が続いても再開位置が古いままにならない
+        this._advanceChunk(frame);
+        if (events.length > 0) {
+            this._currentChunkTicks.push([frame, events]);
+        }
         this._latestTickFrame = frame;
         return true;
     }
 
-    private _appendTick(frame: number, events: Event[]) {
+    private _advanceChunk(frame: number) {
         const chunkIndex = Math.floor(frame / this._chunkSize);
-        if (this._currentChunkIndex === -1) {
-            this._currentChunkIndex = chunkIndex;
-        } else if (chunkIndex > this._currentChunkIndex) {
-            // 境界跨ぎ
-            this._sealCurrentChunk();
-            this._currentChunkIndex = chunkIndex;
-            this._currentChunkTicks = [];
+        if (chunkIndex <= this._currentChunkIndex) {
+            return;
         }
-        this._currentChunkTicks.push([frame, events]);
+        if (this._currentChunkIndex !== -1) {
+            this._sealCurrentChunk(frame - 1);
+        }
+        this._currentChunkIndex = chunkIndex;
+        this._currentChunkTicks = [];
     }
 
-    private _sealCurrentChunk() {
-        if (this._currentChunkTicks.length === 0) {
+    /**
+     * @param committedFrame このチャンクまでで Tick がすべて揃う最後のフレーム
+     */
+    private _sealCurrentChunk(committedFrame: number) {
+        const chunkIndex = this._currentChunkIndex;
+        const ticks = this._currentChunkTicks;
+        if (ticks.length === 0) {
+            this._trackWrite(
+                this._persistCommittedFrame(committedFrame),
+                `failed to persist committed frame to valkey (playId = ${this.playId}, frame = ${committedFrame})`,
+            );
             return;
         }
         this._evictExpiredChunks();
-        const chunkIndex = this._currentChunkIndex;
-        const ticks = this._currentChunkTicks;
-        const key = genKey(ValkeyKey.TickChunk, this._hashPlayId, chunkIndex);
         const retained: RetainedChunk = {
             ticks,
             sealedAt: Date.now(),
             persisted: false,
         };
         this._retainedChunks.set(chunkIndex, retained);
-        this._keyList.push(key);
         const write = withValkeySpan(
             "valkey.sealChunk",
             {
@@ -230,21 +233,80 @@ export class ValkeyAMFlowStore extends AMFlowStoreBase {
                 "amflow.chunk.index": chunkIndex,
                 "amflow.chunk.tick_count": ticks.length,
             },
-            () => this._valkey.set(key, JSON.stringify(ticks)),
-        )
-            .then(() => {
-                retained.persisted = true;
-            })
+            () => this._persistChunk(chunkIndex, ticks, committedFrame),
+        ).then(() => {
+            retained.persisted = true;
+        });
+        this._trackWrite(
+            write,
+            `failed to persist tick chunk to valkey (playId = ${this.playId}, chunkIndex = ${chunkIndex})`,
+        );
+    }
+
+    protected _trackWrite(write: Promise<void> | null, errorMessage: string) {
+        if (!write) {
+            return Promise.resolve();
+        }
+        const tracked: Promise<void> = write
             .catch((err) => {
-                console.error(
-                    `failed to persist tick chunk to valkey (playId = ${this.playId}, chunkIndex = ${chunkIndex})`,
-                    err,
-                );
+                console.error(errorMessage, err);
             })
             .finally(() => {
-                this._inflightWrites.delete(write);
+                this._inflightWrites.delete(tracked);
             });
-        this._inflightWrites.add(write);
+        this._inflightWrites.add(tracked);
+        return tracked;
+    }
+
+    protected _tickChunkKey(chunkIndex: number) {
+        return genKey(ValkeyKey.TickChunk, this._hashPlayId, chunkIndex);
+    }
+
+    protected _startPointKey(id: number) {
+        return genKey(ValkeyKey.StartPoint, this._hashPlayId, id);
+    }
+
+    protected async _persistChunk(
+        chunkIndex: number,
+        ticks: Tick[],
+        _committedFrame: number,
+    ) {
+        const key = this._tickChunkKey(chunkIndex);
+        this._keyList.push(key);
+        await this._valkey.set(key, JSON.stringify(ticks));
+    }
+
+    protected _persistCommittedFrame(
+        _committedFrame: number,
+    ): Promise<void> | null {
+        return null;
+    }
+
+    protected async _persistStartPoint(
+        entry: StartPointIndexEntry,
+        startPoint: StartPoint,
+    ) {
+        const key = this._startPointKey(entry.id);
+        this._keyList.push(key);
+        await this._valkey.set(key, JSON.stringify(startPoint));
+    }
+
+    protected async _readTokenPermission(token: string) {
+        return await this._valkey.get(
+            genKey(ValkeyKey.Token, this._hashPlayId, token),
+        );
+    }
+
+    protected async _writeToken(token: string, permissionType: PermissionType) {
+        const key = genKey(ValkeyKey.Token, this._hashPlayId, token);
+        await this._valkey.set(key, permissionType);
+        this._keyList.push(key);
+    }
+
+    protected async _deleteToken(token: string) {
+        await this._valkey.del([
+            genKey(ValkeyKey.Token, this._hashPlayId, token),
+        ]);
     }
 
     private _evictExpiredChunks() {
@@ -374,7 +436,7 @@ export class ValkeyAMFlowStore extends AMFlowStoreBase {
             },
             async () => {
                 const value = await this._valkey.get(
-                    genKey(ValkeyKey.TickChunk, this._hashPlayId, chunkIndex),
+                    this._tickChunkKey(chunkIndex),
                 );
                 if (value == null) {
                     return null;
@@ -393,15 +455,14 @@ export class ValkeyAMFlowStore extends AMFlowStoreBase {
     }
 
     putStartPoint(startPoint: StartPoint) {
-        const id = this._nextSnapshotId++;
-        this._startPointIndex.push({
-            id,
+        const entry: StartPointIndexEntry = {
+            id: this._nextSnapshotId++,
             frame: startPoint.frame,
             timestamp: startPoint.timestamp,
-        });
-        this._pendingStartPoints.set(id, startPoint);
-        const key = genKey(ValkeyKey.StartPoint, this._hashPlayId, id);
-        this._keyList.push(key);
+            putAt: Date.now(),
+        };
+        this._startPointIndex.push(entry);
+        this._pendingStartPoints.set(entry.id, startPoint);
         const write = withValkeySpan(
             "valkey.putStartPoint",
             {
@@ -409,22 +470,14 @@ export class ValkeyAMFlowStore extends AMFlowStoreBase {
                 "play.id": this.playId,
                 "amflow.startPoint.frame": startPoint.frame,
             },
-            () => this._valkey.set(key, JSON.stringify(startPoint)),
-        )
-            .then(() => {
-                this._pendingStartPoints.delete(id);
-            })
-            .catch((err) => {
-                console.error(
-                    `failed to persist startpoint to valkey (playId = ${this.playId}, startpointId = ${id})`,
-                    err,
-                );
-            })
-            .finally(() => {
-                this._inflightWrites.delete(write);
-            });
-        this._inflightWrites.add(write);
-        return write;
+            () => this._persistStartPoint(entry, startPoint),
+        ).then(() => {
+            this._pendingStartPoints.delete(entry.id);
+        });
+        return this._trackWrite(
+            write,
+            `failed to persist startpoint to valkey (playId = ${this.playId}, startpointId = ${entry.id})`,
+        );
     }
 
     /**
@@ -468,7 +521,7 @@ export class ValkeyAMFlowStore extends AMFlowStoreBase {
         return best;
     }
 
-    private async _restoreRawStartPoint(id: number) {
+    protected async _restoreRawStartPoint(id: number) {
         const pending = this._pendingStartPoints.get(id);
         if (pending) {
             return JSON.stringify(pending);
@@ -480,10 +533,7 @@ export class ValkeyAMFlowStore extends AMFlowStoreBase {
                 "play.id": this.playId,
                 "amflow.startPoint.id": id,
             },
-            () =>
-                this._valkey.get(
-                    genKey(ValkeyKey.StartPoint, this._hashPlayId, id),
-                ),
+            () => this._valkey.get(this._startPointKey(id)),
         );
         if (startpoint == null) {
             console.warn(
@@ -518,9 +568,7 @@ export class ValkeyAMFlowStore extends AMFlowStoreBase {
      */
     async createPlayToken(permissionType: PermissionType) {
         const token = this._createPlayToken();
-        const key = genKey(ValkeyKey.Token, this._hashPlayId, token);
-        await this._valkey.set(key, permissionType);
-        this._keyList.push(key);
+        await this._writeToken(token, permissionType);
         return token;
     }
 
@@ -529,7 +577,6 @@ export class ValkeyAMFlowStore extends AMFlowStoreBase {
      * 再認証するのを防ぐため、認証で参照する Valkey のキーを削除する。
      */
     async revokeToken(token: string) {
-        const key = genKey(ValkeyKey.Token, this._hashPlayId, token);
-        await this._valkey.del([key]);
+        await this._deleteToken(token);
     }
 }

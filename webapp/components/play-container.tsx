@@ -119,6 +119,8 @@ export function PlayContainer() {
                 chatEnabled={data.chatEnabled}
                 createdAt={data.createdAt}
                 endedAt={data.endedAt}
+                persistentStatus={data.persistentStatus}
+                currentPlayId={data.currentPlayId}
                 gameMaster={data.gameMaster}
                 game={data.game}
                 user={user ?? null}

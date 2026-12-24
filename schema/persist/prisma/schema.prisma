@@ -111,6 +111,12 @@ model Game {
   streaming      Boolean             @default(true)
   /// 外部プラットフォームでの起動を許可するか。
   externalLaunch Boolean             @default(false)
+  /// 常時起動型 (supportedModes が multi_persistent) のゲームか。
+  /// 最初の投稿で決まり、以後のバージョンでは変えられない。
+  ///
+  /// WHY: 常時起動型の成績はサイクルごと、通常のゲームの成績は部屋ごとに記録する。
+  /// 途中で変わると、同じゲームの集計に単位の違う記録が混ざる。
+  persistent     Boolean             @default(false)
   playCount      Int                 @default(0)
   versions       Content[]
   feedbacks      FeedbackPost[]
@@ -171,32 +177,61 @@ model ContentExternal {
 }
 
 model Play {
-  id            Int       @id @default(autoincrement())
-  contentId     Int
-  gameMasterId  String
-  gmUserId      String?
-  name          String
-  isLimited     Boolean   @default(false)
-  joinWord      String?
-  inviteHash    String?
-  requireSignIn Boolean   @default(false)
-  chatEnabled   Boolean   @default(false)
-  isActive      Boolean   @default(true)
-  endedAt       DateTime?
-  logUploadedAt DateTime?
-  logDeletedAt  DateTime?
-  crashed       Boolean   @default(false)
-  errorLogged   Boolean   @default(false)
+  id              Int              @id @default(autoincrement())
+  contentId       Int
+  gameMasterId    String
+  gmUserId        String?
+  name            String
+  isLimited       Boolean          @default(false)
+  joinWord        String?
+  inviteHash      String?
+  requireSignIn   Boolean          @default(false)
+  chatEnabled     Boolean          @default(false)
+  status          PlayStatus       @default(ACTIVE)
+  /// status が PAUSED のときの理由
+  pauseReason     PlayPauseReason?
+  pausedAt        DateTime?
+  /// 常時起動型のプレイで、セーブ領域 (S3) に控えた最新の StartPoint のフレーム。
+  /// 第 0 StartPoint だけを控えたときは 0
+  savedFrame      Int?
+  /// 常時起動型のプレイで、スナップショットの StartPoint を最後にセーブ領域へ控えた時刻
+  snapshotSavedAt DateTime?
+  endedAt         DateTime?
+  logUploadedAt   DateTime?
+  logDeletedAt    DateTime?
+  crashed         Boolean          @default(false)
+  errorLogged     Boolean          @default(false)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  content      Content           @relation(fields: [contentId], references: [id], onDelete: Cascade)
-  gmUser       User?             @relation(fields: [gmUserId], references: [id], onDelete: Cascade)
-  chatMessages PlayChatMessage[]
-  sessions     PlaySession[]
-  participants PlayParticipant[]
-  teamState    PlayTeamState?
+  content       Content            @relation(fields: [contentId], references: [id], onDelete: Cascade)
+  gmUser        User?              @relation(fields: [gmUserId], references: [id], onDelete: Cascade)
+  chatMessages  PlayChatMessage[]
+  sessions      PlaySession[]
+  participants  PlayParticipant[]
+  teamState     PlayTeamState?
+  scoreState    PlayScoreState?
+  snapshotScore PlaySnapshotScore?
+  logSegments   PlayLogSegment[]
+}
+
+/// 常時起動型のプレイの content-log の区切り。動かし始めるたび (再開を含む) と、
+/// 一定の期間ごとに区切る。通常のプレイは区切らず、Play の log* と crashed・errorLogged を使う
+model PlayLogSegment {
+  id          Int       @id @default(autoincrement())
+  playId      Int
+  startedAt   DateTime  @default(now())
+  endedAt     DateTime?
+  uploadedAt  DateTime?
+  deletedAt   DateTime?
+  /// この区切りの終わりで、ゲームがエラーで止まった
+  crashed     Boolean   @default(false)
+  errorLogged Boolean   @default(false)
+
+  play Play @relation(fields: [playId], references: [id], onDelete: Cascade)
+
+  @@index([playId])
 }
 
 /// 進行中のプレイのチーム構成 (@multi-indiegame/akashic-team)。
@@ -207,6 +242,28 @@ model PlayTeamState {
   seq    Int  @default(0)
   /// runner-ipc-schema の TeamState[]
   teams  Json @default("[]")
+
+  play Play @relation(fields: [playId], references: [id], onDelete: Cascade)
+}
+
+/// 常時起動型のプレイで、進行中の記録 (@multi-indiegame/akashic-scoreboard) の控え。
+/// 再開したときはここから記録を続ける。プレイを閉じるときに確定してから削除する
+model PlayScoreState {
+  playId    Int      @id
+  /// runner-ipc-schema の ScoreboardRecords
+  records   Json
+  updatedAt DateTime @updatedAt
+
+  play Play @relation(fields: [playId], references: [id], onDelete: Cascade)
+}
+
+/// 常時起動型のプレイのスナップショット成績。ゲームが申告した最新の値だけを持ち、
+/// 推移は残さない。プレイを閉じるときに削除する
+model PlaySnapshotScore {
+  playId    Int      @id
+  /// runner-ipc-schema の ScoreboardRecords
+  records   Json
+  updatedAt DateTime @updatedAt
 
   play Play @relation(fields: [playId], references: [id], onDelete: Cascade)
 }
@@ -463,6 +520,32 @@ model ClientLogRecord {
   createdAt DateTime @default(now())
 }
 
+/// プレイの状態。PAUSED になるのは常時起動型のプレイだけ。
+enum PlayStatus {
+  ACTIVE
+  /// 止まっていて、storage に残した playlog から同じプレイを続けられる
+  PAUSED
+  CLOSED
+}
+
+/// 常時起動型のプレイが止まった理由
+enum PlayPauseReason {
+  /// 投稿者が止めた
+  OWNER
+  /// サーバーの停止に伴って止めた。サーバーの起動時にまとめて再開する
+  MAINTENANCE
+  /// ゲームのエラーまたはメモリ超過
+  GAME_ERROR
+  /// スナップショットの保存が一定時間進まなかった
+  STALLED
+  /// storage が落ちた。一度だけ自動で再開する
+  STORAGE_DOWN
+  /// runner が落ちた。一度だけ自動で再開する
+  RUNNER_DOWN
+  /// 自動で再開できなかった。再開してすぐにまた落ちたときを含む
+  RESUME_FAILED
+}
+
 enum NotificationType {
   FEEDBACKED
   FEEDBACK_REPLIED
@@ -470,6 +553,8 @@ enum NotificationType {
   GAME_ERROR_LOGGED
   CLIENT_LOG_SUBMITTED
   TITLE_AWARDED
+  /// 常時起動型のプレイが、ゲームのエラー以外の理由で止まった
+  PLAY_PAUSED
 }
 
 enum ReportTargetType {

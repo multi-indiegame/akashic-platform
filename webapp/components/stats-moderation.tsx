@@ -14,8 +14,9 @@ import {
     Typography,
 } from "@mui/material";
 import { Flag, MoreVert, Visibility, VisibilityOff } from "@mui/icons-material";
-import { GameStats, ScoreEntry } from "@/lib/types";
+import { ScoreSubjectSource } from "@/lib/types";
 import {
+    ModerationEntry,
     StatsModeration,
     useStatsModeration,
 } from "@/lib/client/useStatsModeration";
@@ -27,21 +28,23 @@ const BAR_MIN_HEIGHT = 32;
 const StatsModerationContext = createContext<StatsModeration | null>(null);
 
 /**
- * ランキングの各行にミュート・通報を出すための器。囲まれていない
- * ランキングには操作を出さない。
+ * ランキングやいまの記録の各行にミュート・通報を出すための器。囲まれていない
+ * 一覧には操作を出さない。tokens には一覧に載っている主体のトークンを渡す。
  */
 export function StatsModerationProvider({
     gameId,
     title,
-    stats,
+    tokens,
+    source,
     children,
 }: {
     gameId: number;
     title: string;
-    stats: GameStats;
+    tokens: string[];
+    source?: ScoreSubjectSource;
     children: ReactNode;
 }) {
-    const moderation = useStatsModeration(gameId, title, stats);
+    const moderation = useStatsModeration(gameId, title, tokens, source);
     return (
         <StatsModerationContext.Provider value={moderation}>
             <Stack spacing={2}>
@@ -68,7 +71,7 @@ export function ScoreEntryMenu({
     entry,
     moderation,
 }: {
-    entry: ScoreEntry;
+    entry: ModerationEntry;
     moderation: StatsModeration;
 }) {
     const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
@@ -88,12 +91,13 @@ export function ScoreEntryMenu({
         );
     }
     const muted = moderation.isMuted(entry);
+    const fromSnapshot = moderation.source === "snapshot";
 
     return (
         <>
             <IconButton
                 size="small"
-                aria-label="ランキングの操作"
+                aria-label={fromSnapshot ? "記録の操作" : "ランキングの操作"}
                 onClick={(e) => setAnchorEl(e.currentTarget)}
                 disabled={moderation.pending}
                 sx={{ flexShrink: 0 }}
@@ -152,9 +156,10 @@ export function ScoreEntryMenu({
                     kind: "scoreSubject",
                     gameId: moderation.gameId,
                     subject: entry.subject,
+                    source: moderation.source,
                 }}
                 title="表示名を通報"
-                description="ランキングに表示されているこの人の名前を運営に通報します。相手には通知されません。"
+                description={`${fromSnapshot ? "いまの記録" : "ランキング"}に表示されているこの人の名前を運営に通報します。相手には通知されません。`}
             />
         </>
     );

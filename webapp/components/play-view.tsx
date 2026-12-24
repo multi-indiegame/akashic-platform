@@ -33,6 +33,7 @@ import {
     FullscreenExit,
     HelpOutlined,
     Leaderboard,
+    Timeline,
     Lock,
     NoAccounts,
     OpenInNew,
@@ -186,8 +187,8 @@ export function PlayView({
     contentHeight: number;
     contentExternal: string[];
     createdAt: Date;
-    remainingMs: number;
-    expiresAt: number;
+    remainingMs?: number;
+    expiresAt?: number;
     user: User;
     onPlayEnd?: (reason: PlayEndReason) => void;
     afterPlayClose: { action: "redirect" } | { action: "stay"; cb: () => void };
@@ -197,6 +198,8 @@ export function PlayView({
 }) {
     const theme = useTheme();
     const { playlogServerUrl } = useAkashic();
+    const hasSnapshotScore =
+        game.persistent && contentExternal.includes("persistent");
     const { niconicommonsWorkUrl, clientLogCacheMaxEntries } = useCustomData();
     useEffect(() => {
         container.setClientLogMaxEntries(clientLogCacheMaxEntries);
@@ -207,7 +210,8 @@ export function PlayView({
     const [playEndReason, setPlayEndReason] = useState<PlayEndReason>();
     const leaveGuard = usePlayLeaveGuard({
         playId,
-        enabled: isGameMaster && playEndReason == null,
+        // 常時起動型の部屋は投稿者が抜けても動き続ける
+        enabled: isGameMaster && !game.persistent && playEndReason == null,
     });
     const [requestPlayerInfo, setRequestPlayerInfo] =
         useState<ResolvingPlayerInfoRequest>();
@@ -1148,6 +1152,7 @@ export function PlayView({
                     request={requestPlayerInfo}
                     requireSignIn={requireSignIn}
                     hasScoreboard={game.hasScoreboard}
+                    hasSnapshotScore={hasSnapshotScore}
                 />
             )}
             <PlayBanConfirmDialog
@@ -1190,7 +1195,9 @@ export function PlayView({
                     </Alert>
                 </Snackbar>
             )}
-            {playEndReason && <PlayEndNotification reason={playEndReason} />}
+            {playEndReason && (
+                <PlayEndNotification reason={playEndReason} gameId={game.id} />
+            )}
             <PlayLeaveDialog
                 open={leaveGuard.leaveDialogOpen}
                 isClosing={leaveGuard.isClosing}
@@ -1640,40 +1647,45 @@ export function PlayView({
                                                 {extendError}
                                             </Alert>
                                         )}
-                                        <Stack
-                                            direction="row"
-                                            sx={{
-                                                gap: 1,
-                                                alignItems: "center",
-                                            }}
-                                        >
-                                            <Stack direction="row" spacing={2}>
-                                                <Typography
-                                                    variant="body1"
-                                                    color="textSecondary"
-                                                >
-                                                    終了まで
-                                                </Typography>
-                                                <Typography variant="body1">
-                                                    {formatRemaining(
-                                                        remainingMs,
-                                                    )}
-                                                </Typography>
-                                            </Stack>
-                                            <Button
-                                                startIcon={<MoreTime />}
-                                                variant="contained"
-                                                onClick={handleExtend}
-                                                disabled={
-                                                    remainingMs == null ||
-                                                    remainingMs >
-                                                        EXTEND_WINDOW_MS ||
-                                                    extendLoading
-                                                }
+                                        {!game.persistent && (
+                                            <Stack
+                                                direction="row"
+                                                sx={{
+                                                    gap: 1,
+                                                    alignItems: "center",
+                                                }}
                                             >
-                                                30分延長する
-                                            </Button>
-                                        </Stack>
+                                                <Stack
+                                                    direction="row"
+                                                    spacing={2}
+                                                >
+                                                    <Typography
+                                                        variant="body1"
+                                                        color="textSecondary"
+                                                    >
+                                                        終了まで
+                                                    </Typography>
+                                                    <Typography variant="body1">
+                                                        {formatRemaining(
+                                                            remainingMs,
+                                                        )}
+                                                    </Typography>
+                                                </Stack>
+                                                <Button
+                                                    startIcon={<MoreTime />}
+                                                    variant="contained"
+                                                    onClick={handleExtend}
+                                                    disabled={
+                                                        remainingMs == null ||
+                                                        remainingMs >
+                                                            EXTEND_WINDOW_MS ||
+                                                        extendLoading
+                                                    }
+                                                >
+                                                    30分延長する
+                                                </Button>
+                                            </Stack>
+                                        )}
                                     </Stack>
                                 </Stack>
                                 {pageType === "live" && (
@@ -1804,6 +1816,7 @@ export function PlayView({
                                 )}
                                 {pageType === "play" &&
                                     isGameMaster &&
+                                    !game.persistent &&
                                     user.authType === "oauth" && (
                                         <Stack spacing={1}>
                                             <Typography variant="body1">
@@ -1868,7 +1881,7 @@ export function PlayView({
                                             )}
                                         </Stack>
                                     )}
-                                {isGameMaster && (
+                                {isGameMaster && !game.persistent && (
                                     <Stack sx={{ justifyContent: "center" }}>
                                         <PlayCloseDialog
                                             playId={playId}
@@ -2051,6 +2064,25 @@ export function PlayView({
                                         flexWrap: "wrap",
                                     }}
                                 >
+                                    {hasSnapshotScore && (
+                                        <Button
+                                            component={Link}
+                                            href={`/game/${game.id}#snapshot`}
+                                            target="_blank"
+                                            variant="outlined"
+                                            startIcon={<Timeline />}
+                                            endIcon={<OpenInNew />}
+                                            sx={{
+                                                borderColor:
+                                                    theme.palette.text
+                                                        .secondary,
+                                                color: theme.palette.text
+                                                    .secondary,
+                                            }}
+                                        >
+                                            いまの記録を見る
+                                        </Button>
+                                    )}
                                     {game.hasScoreboard && (
                                         <Button
                                             component={Link}
