@@ -129,6 +129,16 @@ const playEndReasons = [
     "IDLE",
     "DEL_CONTENT",
     "INTERNAL_ERROR",
+    /**
+     * 止めたあとに同じプレイを続ける見込みがあるときの終了。
+     * playlog は storage に残り、再開すると同じ playId で続きから動く
+     */
+    "SUSPEND",
+    /**
+     * 常時起動型のゲームがサイクルの区切りを申告したときの終了。
+     * 新しいプレイが最初から始まる
+     */
+    "CYCLE_END",
 ] as const;
 export type PlayEndReason = (typeof playEndReasons)[number];
 
