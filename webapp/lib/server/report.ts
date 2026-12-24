@@ -1,6 +1,7 @@
 import { prisma, ReportTargetType } from "@multi-indiegame/persist-schema";
-import { GUEST_NAME } from "../types";
+import { GUEST_NAME, ScoreSubjectSource } from "../types";
 import { canViewChatMessage } from "./play-chat";
+import { snapshotSubjectNames } from "./snapshot-score";
 import {
     decodeSubjectToken,
     subjectDisplayName,
@@ -103,11 +104,22 @@ export async function resolveReportTarget(
         | { kind: "message"; source: "board" | "chat"; messageId: number }
         | { kind: "play"; playId: number }
         | { kind: "user"; userId: string }
-        | { kind: "scoreSubject"; gameId: number; subject: string },
+        | {
+              kind: "scoreSubject";
+              gameId: number;
+              subject: string;
+              source?: ScoreSubjectSource;
+          },
     reporter: { userId?: string; guestId?: string },
 ): Promise<ResolvedTarget | null> {
     if (input.kind === "scoreSubject") {
-        return await resolveScoreSubject(input.gameId, input.subject, reporter);
+        return input.source === "snapshot"
+            ? await resolveSnapshotSubject(
+                  input.gameId,
+                  input.subject,
+                  reporter,
+              )
+            : await resolveScoreSubject(input.gameId, input.subject, reporter);
     }
     if (input.kind === "message") {
         if (input.source === "board") {
@@ -219,17 +231,45 @@ async function resolveScoreSubject(
         }),
     ]);
     if (!name || !game || (!best && !playCount)) return null;
-    const self = reporter.userId
-        ? viewerSubjectKey({ authType: "oauth", id: reporter.userId })
-        : reporter.guestId
-          ? viewerSubjectKey({ authType: "guest", id: reporter.guestId })
-          : undefined;
     return {
         targetType: ReportTargetType.SCORE_SUBJECT,
         targetId: subjectKey,
         bodySnapshot: `統計(gameId=${gameId}) / ゲーム「${game.title}」/ 表示名: ${truncate(name)}`,
-        isSelf: subjectKey === self,
+        isSelf: subjectKey === reporterSubjectKey(reporter),
     };
+}
+
+/** いまの記録に載った名前の通報。いまの記録は上書きされるので、載っていた名前を控える */
+async function resolveSnapshotSubject(
+    gameId: number,
+    subject: string,
+    reporter: { userId?: string; guestId?: string },
+): Promise<ResolvedTarget | null> {
+    const subjectKey = decodeSubjectToken(subject);
+    if (!subjectKey) return null;
+    const [names, game] = await Promise.all([
+        snapshotSubjectNames(gameId, [subjectKey]),
+        prisma.game.findUnique({
+            where: { id: gameId },
+            select: { title: true },
+        }),
+    ]);
+    const name = names.get(subjectKey);
+    if (!name || !game) return null;
+    return {
+        targetType: ReportTargetType.SCORE_SUBJECT,
+        targetId: subjectKey,
+        bodySnapshot: `いまの記録(gameId=${gameId}) / ゲーム「${game.title}」/ 表示名: ${truncate(name)}`,
+        isSelf: subjectKey === reporterSubjectKey(reporter),
+    };
+}
+
+function reporterSubjectKey(reporter: { userId?: string; guestId?: string }) {
+    return reporter.userId
+        ? viewerSubjectKey({ authType: "oauth", id: reporter.userId })
+        : reporter.guestId
+          ? viewerSubjectKey({ authType: "guest", id: reporter.guestId })
+          : undefined;
 }
 
 function isSameAuthor(

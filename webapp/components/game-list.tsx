@@ -179,19 +179,22 @@ export function GameList({
     const isTable = useMediaQuery(theme.breakpoints.up("md"));
     const [user] = useAuth();
     const [debouncedKeyword] = useDebounce(keyword, 500);
-    const { isLoading, list, page, setPage, isEmpty, isEnd } =
-        useGameList(debouncedKeyword);
+    const { isLoading, list, page, setPage, isEmpty, isEnd } = useGameList(
+        debouncedKeyword,
+        undefined,
+        true,
+    );
     const [expandedSet, setExpandedSet] = useState<Set<number>>(new Set());
     const withFavorites = !!user && user.authType !== "guest";
     const { data: favorites } = useFavorites(withFavorites);
 
-    const filteredFavorites = debouncedKeyword
-        ? (favorites ?? []).filter(
-              (game) =>
-                  game.title.includes(debouncedKeyword) ||
-                  game.description.includes(debouncedKeyword),
-          )
-        : (favorites ?? []);
+    const filteredFavorites = (favorites ?? []).filter(
+        (game) =>
+            !game.persistent &&
+            (!debouncedKeyword ||
+                game.title.includes(debouncedKeyword) ||
+                game.description.includes(debouncedKeyword)),
+    );
 
     function handleToggleDescription(e: MouseEvent, id: number) {
         e.stopPropagation();

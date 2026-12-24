@@ -57,12 +57,34 @@ export async function GET(
 
     const filter = _req.nextUrl.searchParams.get("filter");
     const format = _req.nextUrl.searchParams.get("format") ?? "plain";
+    const segmentParam = _req.nextUrl.searchParams.get("segment");
+
+    let key = `${s3KeyPrefix}content-logs/${id}/${playId}.jsonl`;
+    if (segmentParam != null) {
+        const segment = await prisma.playLogSegment.findUnique({
+            where: { id: parseInt(segmentParam) || 0 },
+            select: { id: true, playId: true, deletedAt: true },
+        });
+        if (!segment || segment.playId !== parseInt(playId)) {
+            return NextResponse.json(
+                { ok: false, reason: "NotFound" },
+                { status: 404 },
+            );
+        }
+        if (segment.deletedAt != null) {
+            return NextResponse.json(
+                { ok: false, reason: "Deleted" },
+                { status: 410 },
+            );
+        }
+        key = `${s3KeyPrefix}content-logs/${id}/${playId}/${segment.id}.jsonl`;
+    }
 
     try {
         const result = await getS3Client().send(
             new GetObjectCommand({
                 Bucket: getBucket(),
-                Key: `${s3KeyPrefix}content-logs/${id}/${playId}.jsonl`,
+                Key: key,
             }),
         );
         const body = await result.Body?.transformToString("utf-8");

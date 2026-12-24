@@ -41,6 +41,7 @@ import {
     ICON_FILE_MAX_MB,
     messageKey,
     messages,
+    persistentAkashicMode,
     supportedExternalPlugins,
 } from "@/lib/types";
 import {
@@ -418,7 +419,15 @@ export function GameForm({
             case "UnsupportedVersion":
             case "MissingMode":
             case "UnsupportedMode":
+            case "MixedPersistentMode":
                 setServerError(describeGameJsonEnvironmentError(res));
+                break;
+            case "PersistentModeChanged":
+                setServerError(
+                    res.persistent
+                        ? `このゲームは常時起動型のため、ほかのモードのバージョンには更新できません。game.json の supportedModes を ["${persistentAkashicMode}"] にしてください。`
+                        : `このゲームは常時起動型ではないため、常時起動型のバージョンには更新できません。常時起動型にする場合は、新しいゲームとして投稿してください。`,
+                );
                 break;
             case "ExternalLimitExceeded":
                 setServerError(externalLimitExceededMessage);

@@ -59,17 +59,19 @@ export function GameEditor() {
                         >
                             詳細
                         </Button>
-                        <Button
-                            startIcon={<Add />}
-                            variant="outlined"
-                            onClick={() => handleOpenDialog(game)}
-                            sx={{
-                                borderColor: theme.palette.primary.light,
-                                color: theme.palette.primary.light,
-                            }}
-                        >
-                            部屋を作る
-                        </Button>
+                        {!game.persistent && (
+                            <Button
+                                startIcon={<Add />}
+                                variant="outlined"
+                                onClick={() => handleOpenDialog(game)}
+                                sx={{
+                                    borderColor: theme.palette.primary.light,
+                                    color: theme.palette.primary.light,
+                                }}
+                            >
+                                部屋を作る
+                            </Button>
+                        )}
                         {game.hasScoreboard && (
                             <Button
                                 startIcon={<Settings />}

@@ -4,7 +4,11 @@ import { GameInfo, GAMELIST_LIMITS } from "../types";
 const fetcher = async (url: string) =>
     (await (await fetch(url)).json()).data as GameInfo[];
 
-export function useGameList(keyword: string | undefined, userId?: string) {
+export function useGameList(
+    keyword: string | undefined,
+    userId?: string,
+    roomOnly?: boolean,
+) {
     function getKey(page: number, previousData: GameInfo[]) {
         if (previousData && !previousData.length) {
             return null;
@@ -15,6 +19,9 @@ export function useGameList(keyword: string | undefined, userId?: string) {
         }
         if (userId) {
             query.set("userId", userId);
+        }
+        if (roomOnly) {
+            query.set("roomOnly", "1");
         }
         return `/api/contents?${query.toString()}`;
     }

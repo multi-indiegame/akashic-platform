@@ -57,9 +57,9 @@ export async function extendPlay({
     try {
         const play = await prisma.play.findUnique({
             where: { id: playId },
-            select: { id: true, isActive: true, gmUserId: true },
+            select: { id: true, status: true, gmUserId: true },
         });
-        if (!play || !play.isActive) {
+        if (!play || play.status !== "ACTIVE") {
             return { ok: false, reason: "NotFound" };
         }
         const user = await getAuth();

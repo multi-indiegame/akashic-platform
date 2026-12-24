@@ -144,6 +144,11 @@ export function PlayCreateDialog({
                         "ゲスト状態が作成できる部屋数の上限に達しました。",
                     );
                     break;
+                case "PersistentGame":
+                    setError(
+                        "このゲームは部屋を作らずに遊ぶゲームです。ゲームのページから参加してください。",
+                    );
+                    break;
                 case "InternalError":
                 default:
                     setError(

@@ -51,7 +51,11 @@ function parseTarget(formData: FormData) {
         const gameId = parseInt(formData.get("gameId")?.toString() ?? "");
         const subject = formData.get("subject")?.toString();
         if (!Number.isSafeInteger(gameId) || !subject) return null;
-        return { kind: "scoreSubject" as const, gameId, subject };
+        const source =
+            formData.get("source")?.toString() === "snapshot"
+                ? ("snapshot" as const)
+                : ("stats" as const);
+        return { kind: "scoreSubject" as const, gameId, subject, source };
     }
     return null;
 }

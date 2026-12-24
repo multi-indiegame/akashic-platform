@@ -1,5 +1,5 @@
 import { prisma } from "@multi-indiegame/persist-schema";
-import { GameInfo } from "../types";
+import { GameInfo, PersistentPlayInfo } from "../types";
 import { internalContentBaseUrl, publicContentBaseUrl } from "./akashic";
 import { getAuth } from "./auth";
 import { isFavorited } from "./favorite";
@@ -21,6 +21,7 @@ export async function fetchGameInfo(gameId: number) {
             credit: true,
             streaming: true,
             externalLaunch: true,
+            persistent: true,
             playCount: true,
             publisher: {
                 select: {
@@ -67,6 +68,10 @@ export async function fetchGameInfo(gameId: number) {
             credit: def.imageCredit!,
         })),
         hasScoreboard: hasScoreboard(game.versions[0]),
+        persistent: game.persistent,
+        persistentPlay: game.persistent
+            ? await fetchPersistentPlay(game.id)
+            : undefined,
         externalLaunch: game.externalLaunch,
         externals,
         iconURL: `${publicContentBaseUrl}/${game.versions[0].id}/${game.versions[0].icon}`,
@@ -85,6 +90,25 @@ export async function fetchGameInfo(gameId: number) {
         createdAt: game.createdAt,
         updatedAt: game.versions[0].updatedAt,
     } satisfies GameInfo;
+}
+
+/**
+ * 常時起動型のゲームの、動いているか止めてある部屋
+ */
+async function fetchPersistentPlay(
+    gameId: number,
+): Promise<PersistentPlayInfo | undefined> {
+    const play = await prisma.play.findFirst({
+        where: {
+            content: { gameId },
+            status: { in: ["ACTIVE", "PAUSED"] },
+        },
+        select: { id: true, status: true },
+    });
+    if (!play || play.status === "CLOSED") {
+        return undefined;
+    }
+    return { id: play.id, status: play.status };
 }
 
 async function recordExternalsOrUnknown(contentId: number) {

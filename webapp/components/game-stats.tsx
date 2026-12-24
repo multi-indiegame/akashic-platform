@@ -31,6 +31,7 @@ import {
     StatsModerationProvider,
     useStatsModerationContext,
 } from "./stats-moderation";
+import { collectStatsTokens } from "@/lib/client/useStatsModeration";
 
 const numberFormat = new Intl.NumberFormat("ja-JP", {
     maximumFractionDigits: 2,
@@ -117,7 +118,7 @@ export function GameStatsView({
                 <StatsModerationProvider
                     gameId={stats.gameId}
                     title={title}
-                    stats={stats}
+                    tokens={collectStatsTokens(stats)}
                 >
                     {/* WHY: 1 列に積むと縦に伸びて見比べられない。広い画面では
                     2 列に並べ、狭い画面では 1 列に落とす */}

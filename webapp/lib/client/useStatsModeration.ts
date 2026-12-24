@@ -1,11 +1,11 @@
 "use client";
 
-import { useCallback, useMemo, useState, useTransition } from "react";
+import { useCallback, useState, useTransition } from "react";
 import useSWR from "swr";
 import {
     GameStats,
     STATS_MODERATION_TOKEN_MAX,
-    ScoreEntry,
+    ScoreSubjectSource,
     StatsSubjectModeration,
 } from "../types";
 import { fetchStatsModerationAction } from "../server/score-moderation-action";
@@ -23,7 +23,13 @@ import {
 
 const initialState = { ok: true, submitted: false } as const;
 
-function collectTokens(stats: GameStats | undefined) {
+/** ミュート・通報を出す行。統計のランキングといまの記録で共通 */
+export interface ModerationEntry {
+    name: string;
+    subject?: string;
+}
+
+export function collectStatsTokens(stats: GameStats | undefined) {
     if (!stats) {
         return [];
     }
@@ -39,13 +45,22 @@ function collectTokens(stats: GameStats | undefined) {
     return [...tokens].sort();
 }
 
-async function fetchModeration(tokens: string[]) {
+async function fetchModeration(
+    tokens: string[],
+    source: ScoreSubjectSource,
+    gameId: number,
+) {
     const chunks: string[][] = [];
     for (let i = 0; i < tokens.length; i += STATS_MODERATION_TOKEN_MAX) {
         chunks.push(tokens.slice(i, i + STATS_MODERATION_TOKEN_MAX));
     }
     const results = await Promise.all(
-        chunks.map((chunk) => fetchStatsModerationAction(chunk)),
+        chunks.map((chunk) =>
+            fetchStatsModerationAction(
+                chunk,
+                source === "snapshot" ? gameId : undefined,
+            ),
+        ),
     );
     return Object.assign({}, ...results) as Record<
         string,
@@ -63,14 +78,15 @@ function overrideKey(subject: string, state: StatsSubjectModeration) {
 }
 
 /**
- * 統計のランキングに載った相手のミュート。useMute と同じく、サインイン利用者は
- * サーバーに、未サインイン利用者は端末内に保存し、部屋チャットのミュートとも
- * 同じ相手として扱う。
+ * 統計のランキングやいまの記録に載った相手のミュート。useMute と同じく、
+ * サインイン利用者はサーバーに、未サインイン利用者は端末内に保存し、
+ * 部屋チャットのミュートとも同じ相手として扱う。
  */
 export function useStatsModeration(
     gameId: number,
     title: string,
-    stats: GameStats | undefined,
+    tokens: string[],
+    source: ScoreSubjectSource = "stats",
 ) {
     const [user] = useAuth();
     const localMutes = useLocalMutes();
@@ -79,22 +95,28 @@ export function useStatsModeration(
     useMuteOverrideVersion();
 
     const isPersisted = user?.authType === "oauth";
-    const tokens = useMemo(() => collectTokens(stats), [stats]);
     const { data } = useSWR(
         tokens.length > 0
-            ? ["stats-moderation", user?.authType, user?.id, ...tokens]
+            ? [
+                  "stats-moderation",
+                  source,
+                  gameId,
+                  user?.authType,
+                  user?.id,
+                  ...tokens,
+              ]
             : null,
-        () => fetchModeration(tokens),
+        () => fetchModeration(tokens, source, gameId),
     );
 
     const stateOf = useCallback(
-        (entry: ScoreEntry) =>
+        (entry: ModerationEntry) =>
             entry.subject ? data?.[entry.subject] : undefined,
         [data],
     );
 
     const isMuted = useCallback(
-        (entry: ScoreEntry) => {
+        (entry: ModerationEntry) => {
             const state = stateOf(entry);
             if (!entry.subject || !state) {
                 return false;
@@ -112,7 +134,7 @@ export function useStatsModeration(
 
     /** 自分自身と、まだ状態を引けていない相手には操作を出さない */
     const canReport = useCallback(
-        (entry: ScoreEntry) => {
+        (entry: ModerationEntry) => {
             const state = stateOf(entry);
             return !!state && !state.isSelf;
         },
@@ -120,7 +142,7 @@ export function useStatsModeration(
     );
 
     const canMute = useCallback(
-        (entry: ScoreEntry) => {
+        (entry: ModerationEntry) => {
             const state = stateOf(entry);
             if (!state || state.isSelf) {
                 return false;
@@ -131,7 +153,7 @@ export function useStatsModeration(
     );
 
     const toggle = useCallback(
-        (entry: ScoreEntry) => {
+        (entry: ModerationEntry) => {
             setError(undefined);
             const state = stateOf(entry);
             if (!entry.subject || !state) {
@@ -153,7 +175,7 @@ export function useStatsModeration(
                 } else if (
                     !localMutes.add(
                         anonKey,
-                        `${entry.name}: 「${title}」の統計`,
+                        `${entry.name}: 「${title}」の${source === "snapshot" ? "いまの記録" : "統計"}`,
                     )
                 ) {
                     setError("ミュートの上限に達しました。");
@@ -166,6 +188,7 @@ export function useStatsModeration(
             const formData = new FormData();
             formData.set("gameId", `${gameId}`);
             formData.set("subject", subject);
+            formData.set("source", source);
             startTransition(async () => {
                 const next = await (muted
                     ? unmuteScoreSubjectAction(initialState, formData)
@@ -177,11 +200,12 @@ export function useStatsModeration(
                 setMuteOverride(key, !muted);
             });
         },
-        [gameId, isMuted, isPersisted, localMutes, stateOf, title],
+        [gameId, isMuted, isPersisted, localMutes, source, stateOf, title],
     );
 
     return {
         gameId,
+        source,
         isMuted,
         canMute,
         canReport,

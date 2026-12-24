@@ -11,6 +11,7 @@ import {
     subjectDisplayName,
     viewerSubjectKey,
 } from "./score-subject";
+import { snapshotSubjectNames } from "./snapshot-score";
 
 export type MuteFormState = {
     ok: boolean;
@@ -225,8 +226,13 @@ export async function muteScoreSubjectAction(
     if (found.subjectKey === viewerSubjectKey(user)) {
         return failure("自分自身はミュートできません。");
     }
+    const fromSnapshot = formData.get("source")?.toString() === "snapshot";
     const [name, game] = await Promise.all([
-        subjectDisplayName(found.subjectKey),
+        fromSnapshot
+            ? snapshotSubjectNames(found.gameId, [found.subjectKey]).then(
+                  (names) => names.get(found.subjectKey) ?? null,
+              )
+            : subjectDisplayName(found.subjectKey),
         prisma.game.findUnique({
             where: { id: found.gameId },
             select: { title: true },
@@ -263,7 +269,9 @@ export async function muteScoreSubjectAction(
                 ...target,
                 labelSnapshot: buildLabelSnapshot(
                     name,
-                    `「${game.title}」の統計`,
+                    fromSnapshot
+                        ? `「${game.title}」のいまの記録`
+                        : `「${game.title}」の統計`,
                 ),
             },
         });

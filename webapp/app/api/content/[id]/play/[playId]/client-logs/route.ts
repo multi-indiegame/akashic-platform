@@ -76,12 +76,17 @@ export async function POST(
         select: {
             id: true,
             contentId: true,
-            isActive: true,
+            status: true,
             logDeletedAt: true,
             content: {
                 select: {
                     game: {
-                        select: { id: true, title: true, publisherId: true },
+                        select: {
+                            id: true,
+                            title: true,
+                            publisherId: true,
+                            persistent: true,
+                        },
                     },
                 },
             },
@@ -207,7 +212,8 @@ export async function POST(
 
     // 投稿主への通知は akashic-server が play 終了時に行う。
     // play 終了後の報告を漏らさず通知できるよう、終了しているかどうかをチェックする。
-    if (!play.isActive) {
+    // 常時起動型の部屋は終わらずに続くので、報告のたびに通知する
+    if (play.status !== "ACTIVE" || play.content.game.persistent) {
         try {
             const { game } = play.content;
             await prisma.notification.create({

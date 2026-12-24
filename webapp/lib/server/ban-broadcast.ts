@@ -66,7 +66,10 @@ export async function applyBanChange(param: {
         "gmUserId" in param.scope
             ? (
                   await prisma.play.findMany({
-                      where: { gmUserId: param.scope.gmUserId, isActive: true },
+                      where: {
+                          gmUserId: param.scope.gmUserId,
+                          status: "ACTIVE",
+                      },
                       select: { id: true },
                   })
               ).map((p) => p.id)

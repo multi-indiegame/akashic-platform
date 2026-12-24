@@ -20,6 +20,7 @@ import {
     StatsGrid,
 } from "./game-stats";
 import { StatsModerationProvider } from "./stats-moderation";
+import { collectStatsTokens } from "@/lib/client/useStatsModeration";
 
 /** ゲーム詳細に出す順位の数 */
 const ENTRY_LIMIT = 3;
@@ -75,7 +76,7 @@ export function GameStatsSummary({
                 <StatsModerationProvider
                     gameId={gameId}
                     title={title}
-                    stats={stats}
+                    tokens={collectStatsTokens(stats)}
                 >
                     <StatsGrid>
                         {stats.playRecords.length > 0 && (

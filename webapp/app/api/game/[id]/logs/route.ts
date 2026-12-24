@@ -26,6 +26,7 @@ export async function GET(
         select: {
             id: true,
             publisherId: true,
+            persistent: true,
         },
     });
     if (!game) {
@@ -52,7 +53,8 @@ export async function GET(
         take: limits,
         skip: page * limits,
         where: {
-            isActive: false,
+            // 常時起動型の部屋は、動いている間も区切ったログを読める
+            ...(game.persistent ? {} : { status: "CLOSED" }),
             content: {
                 gameId: game.id,
             },
@@ -77,6 +79,21 @@ export async function GET(
             logDeletedAt: true,
             crashed: true,
             errorLogged: true,
+            status: true,
+            logSegments: game.persistent
+                ? {
+                      orderBy: { id: "desc" },
+                      select: {
+                          id: true,
+                          startedAt: true,
+                          endedAt: true,
+                          uploadedAt: true,
+                          deletedAt: true,
+                          crashed: true,
+                          errorLogged: true,
+                      },
+                  }
+                : false,
         },
     });
 
@@ -111,6 +128,8 @@ export async function GET(
             crashed: play.crashed,
             errorLogged: play.errorLogged,
             clientLogCount: clientLogCountMap.get(play.id) ?? 0,
+            status: play.status,
+            segments: game.persistent ? play.logSegments : undefined,
         })),
     });
 }

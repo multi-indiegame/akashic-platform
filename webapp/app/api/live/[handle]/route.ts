@@ -61,7 +61,9 @@ export async function GET(
         const play = await prisma.play.findFirst({
             where: {
                 gmUserId: gmUser.id,
-                isActive: true,
+                status: "ACTIVE",
+                // WHY: 常時起動型の部屋は投稿者の名義で動くが、本人が作った部屋ではない
+                content: { game: { persistent: false } },
             },
             orderBy: {
                 createdAt: "desc",
@@ -88,6 +90,7 @@ export async function GET(
                                 description: true,
                                 credit: true,
                                 streaming: true,
+                                persistent: true,
                                 playCount: true,
                                 publisher: {
                                     select: {
@@ -232,6 +235,7 @@ export async function GET(
                             play.content.game.id,
                         ),
                         hasScoreboard: hasScoreboard(play.content),
+                        persistent: play.content.game.persistent,
                         createdAt: play.content.game.createdAt,
                         updatedAt: play.content.game.updatedAt,
                     },
