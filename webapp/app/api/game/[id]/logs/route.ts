@@ -80,6 +80,8 @@ export async function GET(
             crashed: true,
             errorLogged: true,
             status: true,
+            // WHY: 区切りは 1 日 1 件と動かし始めるたびに 1 件増えるだけで、1 つのプレイを
+            // 何年動かしても数千件にとどまる。区切りだけのページ分けは持たない
             logSegments: game.persistent
                 ? {
                       orderBy: { id: "desc" },

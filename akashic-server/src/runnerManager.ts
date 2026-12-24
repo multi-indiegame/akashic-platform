@@ -209,6 +209,13 @@ export class RunnerManager {
         await this._withGameLock(play.content.gameId, async () => {
             const runner = this._runners.get(playId);
             if (!runner) {
+                // WHY: 止めるときに DB の更新だけが失敗すると、動かしていないのに
+                // ACTIVE のまま残る。止め直せば止まった状態にそろうようにする
+                const current = await this._findPersistentPlay(playId);
+                if (current.status === "ACTIVE") {
+                    await this._releaseOrphan(playId, "OWNER");
+                    return;
+                }
                 throw new PersistentPlayError(
                     "NotActive",
                     "the persistent play is not running.",
@@ -720,7 +727,10 @@ export class RunnerManager {
      * 止める前に akashic-server が落ちて、動いていることになったまま残ったプレイを止める。
      * runner と storage がまだ動かしているかもしれない
      */
-    async _releaseOrphan(playId: number) {
+    async _releaseOrphan(
+        playId: number,
+        reason: PlayPauseReason = "MAINTENANCE",
+    ) {
         await this._runnerClient
             .stopPlay(playId)
             .catch((err) =>
@@ -737,7 +747,7 @@ export class RunnerManager {
                     err,
                 ),
             );
-        await pausePlayRecord(playId, "MAINTENANCE");
+        await pausePlayRecord(playId, reason);
     }
 
     async _findPublisher(gameId: number) {

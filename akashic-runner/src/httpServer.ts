@@ -58,9 +58,9 @@ export class HttpServer {
     _createHttp() {
         const app = express();
         // WHY: 常時起動型のプレイの再開では、scoreboard とスナップショット成績の記録を
-        // まとめて受け取る。akashic-server はどちらも 1 回の更新で既定の 100kb まで
+        // まとめて受け取る。akashic-server はどちらも 1 回の更新で 8mb まで
         // 受け付けて保存するので、合わせた量を受け取れるようにする
-        app.use(express.json({ limit: "1mb" }));
+        app.use(express.json({ limit: "16mb" }));
         app.use((req, res, next) => {
             if (req.header("x-akashic-internal-token") !== this._apiToken) {
                 res.status(401).json({ ok: false, reason: "Unauthorized" });

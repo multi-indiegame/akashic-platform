@@ -18,6 +18,9 @@ import { logSafe } from "./logSafe";
 const LOG_BATCH_LIMIT = "8mb";
 // akashic-runner の上限いっぱいのチーム構成 (約 350KB) に余裕をみた上限。
 const TEAM_UPDATE_LIMIT = "1mb";
+// 常時起動型のプレイには、サイクルの間に参加した人の記録がたまり続ける。
+// scoreboard とスナップショット成績の 1 回の更新は、既定の 100kb を超えうる
+const INTERNAL_BODY_LIMIT = "8mb";
 
 const persistentErrorStatus: Record<PersistentErrorReason, number> = {
     NotFound: 404,
@@ -181,6 +184,7 @@ export class HttpServer {
             },
         );
 
+        app.use("/internal", express.json({ limit: INTERNAL_BODY_LIMIT }));
         app.use(express.json());
 
         app.use("/internal", this._authWith(this._serverRunnerApiToken));

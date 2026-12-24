@@ -257,6 +257,14 @@ export class PersistentValkeyAMFlowStore extends ValkeyAMFlowStore {
                 "no saved state was found.",
             );
         }
+        // WHY: 第 0 StartPoint は乱数のシードと開始時刻を持ち、これがないと再生できない。
+        // 書き込みに失敗していたときは記録がないものとして扱い、外部の控えから作り直させる
+        if (!saved.index.some((entry) => entry.frame === 0)) {
+            throw new PersistentPlayError(
+                "NoSavedState",
+                "the first startpoint was not found.",
+            );
+        }
         const { state } = saved;
         const usable = saved.index.filter((entry) =>
             isUsableStartPoint(entry, state.committedFrame),
