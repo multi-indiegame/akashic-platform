@@ -202,6 +202,13 @@ export class PersistentValkeyAMFlowStore extends ValkeyAMFlowStore {
      * 前後すると、状態に残るチャンク番号と確定フレームが巻き戻るため
      */
     _writeChain: Promise<void>;
+    /**
+     * 書き込みに失敗したチャンク。次に書くときに一緒に書き直す。
+     *
+     * WHY: 確定フレームが書けなかったチャンクを越えて進むと、再開したときに
+     * そのチャンクのイベントを抜いたまま再生する
+     */
+    _unwrittenChunks: Map<number, Tick[]>;
 
     constructor(param: PersistentValkeyAMFlowStoreParameterObject) {
         super(param);
@@ -210,6 +217,7 @@ export class PersistentValkeyAMFlowStore extends ValkeyAMFlowStore {
         this._lastChunkIndex = -1;
         this._firstChunkIndex = 0;
         this._writeChain = Promise.resolve();
+        this._unwrittenChunks = new Map();
     }
 
     /**
@@ -493,7 +501,19 @@ export class PersistentValkeyAMFlowStore extends ValkeyAMFlowStore {
                     retainedPos = i;
                 }
             });
-            const keepFrom = Math.min(Math.max(savedPos - 1, 0), retainedPos);
+            // WHY: storage が落ちて読み直すときは、確定フレームまでの Tick しか残らない。
+            // そこから再生できる StartPoint を消さない
+            let committedPos = -1;
+            index.forEach((entry, i) => {
+                if (isUsableStartPoint(entry, this._committedFrame)) {
+                    committedPos = i;
+                }
+            });
+            const keepFrom = Math.min(
+                Math.max(savedPos - 1, 0),
+                retainedPos,
+                committedPos,
+            );
             if (keepFrom <= 0) {
                 return { removedStartPoints: 0, removedChunks: 0 };
             }
@@ -549,6 +569,7 @@ export class PersistentValkeyAMFlowStore extends ValkeyAMFlowStore {
             }
             for (const i of removingChunks) {
                 this._retainedChunks.delete(i);
+                this._unwrittenChunks.delete(i);
             }
             this._firstChunkIndex = Math.max(
                 this._firstChunkIndex,
@@ -612,30 +633,42 @@ export class PersistentValkeyAMFlowStore extends ValkeyAMFlowStore {
         committedFrame: number,
     ) {
         return this._enqueue(async () => {
-            await execAtomic(this._valkey, (batch) =>
-                batch
-                    .set(this._tickChunkKey(chunkIndex), JSON.stringify(ticks))
-                    .hset(
-                        stateKey(this.playId),
-                        toStateRecord({
-                            committedFrame,
-                            lastChunkIndex: chunkIndex,
-                        }),
-                    ),
-            );
-            this._committedFrame = committedFrame;
-            this._lastChunkIndex = chunkIndex;
+            this._unwrittenChunks.set(chunkIndex, ticks);
+            await this._writeChunks(committedFrame);
         });
     }
 
     protected override _persistCommittedFrame(committedFrame: number) {
-        return this._enqueue(async () => {
-            await this._valkey.hset(
+        return this._enqueue(() => this._writeChunks(committedFrame));
+    }
+
+    /**
+     * 書き込みに失敗したチャンクと確定フレームを、まとめて書く
+     */
+    async _writeChunks(committedFrame: number) {
+        const chunks = [...this._unwrittenChunks];
+        const lastChunkIndex = Math.max(
+            this._lastChunkIndex,
+            ...chunks.map(([i]) => i),
+        );
+        await execAtomic(this._valkey, (batch) => {
+            for (const [i, ticks] of chunks) {
+                batch.set(this._tickChunkKey(i), JSON.stringify(ticks));
+            }
+            return batch.hset(
                 stateKey(this.playId),
-                toStateRecord({ committedFrame }),
+                toStateRecord({ committedFrame, lastChunkIndex }),
             );
-            this._committedFrame = committedFrame;
         });
+        for (const [i] of chunks) {
+            this._unwrittenChunks.delete(i);
+            const retained = this._retainedChunks.get(i);
+            if (retained) {
+                retained.persisted = true;
+            }
+        }
+        this._committedFrame = committedFrame;
+        this._lastChunkIndex = lastChunkIndex;
     }
 
     protected override _persistStartPoint(
