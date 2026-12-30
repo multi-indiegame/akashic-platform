@@ -278,6 +278,14 @@ export default function HelpPage() {
                             実行ログは一定の期間ごとに区切って保存し、動いている間もログ一覧から読めます。
                         </ListItem>
                         <ListItem disableGutters sx={{ display: "list-item" }}>
+                            ゲームが <code>g.game.terminateGame()</code>{" "}
+                            で止まったときは、ゲームのエラーで止まったものとして扱い、部屋を終えます。その部屋の記録は統計に載りません。アセットを読み込めなかったときも、Akashic
+                            Engine はこの方法でゲームを止めます。
+                            <br />
+                            常時起動型のゲームの扱いは、下記の "persistent"
+                            を参照してください。
+                        </ListItem>
+                        <ListItem disableGutters sx={{ display: "list-item" }}>
                             <code>environment.external</code>: "coe"、
                             "coeLimited"、"instanceStorageLimited"、"persistent"、"playerBan"、"scoreboard"
                             および "team" に対応。

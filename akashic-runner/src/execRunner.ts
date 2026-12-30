@@ -452,16 +452,13 @@ export class ExecRunner {
     }
 
     /**
-     * 常時起動型のプレイで、ゲームが `g.game.terminateGame()` で止まったことを知る。
+     * ゲームが `g.game.terminateGame()` で止まったことを知る。
      *
      * WHY: エンジンは止まったことを外へ知らせない。止まったゲームはエラーを出さずに
      * 進まなくなるだけで、プレイは開いたまま残る。知る手段が公開されていないため、
      * エンジンが止まるときに呼ぶ内部のメソッドを差し替える
      */
     _watchTermination(game: RunnerV3Game) {
-        if (!this._param.persistent) {
-            return;
-        }
         const engine = game as unknown as {
             _isTerminated?: boolean;
             _terminateGame: () => void;
@@ -480,7 +477,8 @@ export class ExecRunner {
     /**
      * 終了を申告して止まったゲームは、申告を受けた akashic-server がプレイを閉じる。
      * 申告せずに止まったゲームは、アセットを読み込めなかったときなどにエンジンが
-     * 止めたものとして、エラーで止まったプレイと同じに扱う
+     * 止めたものとして、エラーで止まったプレイと同じに扱う。
+     * 通常の部屋には終了を申告する手段がないので、止まれば常にエラーとして扱う
      */
     _onTerminated() {
         if (this._terminated) {
@@ -498,7 +496,9 @@ export class ExecRunner {
         }
         this._crashing = true;
         console.error(
-            "ゲームが終了を申告せずに止まりました。アセットを読み込めなかったか、g.game.terminateGame() を直接呼んだ可能性があります。ゲームを終えるときは @multi-indiegame/akashic-persistent の endGame() を使ってください。",
+            this._param.persistent
+                ? "ゲームが終了を申告せずに止まりました。アセットを読み込めなかったか、g.game.terminateGame() を直接呼んだ可能性があります。ゲームを終えるときは @multi-indiegame/akashic-persistent の endGame() を使ってください。"
+                : "ゲームが止まりました。アセットを読み込めなかったか、g.game.terminateGame() が呼ばれた可能性があります。",
             { playId: this._param.playId },
         );
         this._report("INTERNAL_ERROR", "runtime-error");
