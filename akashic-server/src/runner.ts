@@ -126,7 +126,7 @@ export class Runner {
     _snapshotRecords?: ScoreboardRecords;
     _savedSnapshotSeq = 0;
     _snapshotSaving: Promise<void> = Promise.resolve();
-    /** ゲームがサイクルの区切りを申告したか */
+    /** ゲームが正常に終わったと申告し、サイクルを終えたか */
     _cycleEnded = false;
     _watcher?: PersistentWatcher;
     _segmentLog?: PersistentContentLog;
@@ -410,7 +410,7 @@ export class Runner {
     }
 
     /**
-     * ゲームがサイクルの区切りを申告したかを記録する。初めての申告なら true を返す
+     * ゲームが正常に終わったと申告し、サイクルを終えたことを記録する。初めての申告なら true を返す
      */
     markCycleEnded() {
         if (this._cycleEnded) {

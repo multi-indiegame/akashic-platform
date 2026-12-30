@@ -7,7 +7,7 @@ import type { ScoreboardPatch } from "@multi-indiegame/runner-ipc-schema";
 
 /** `g.game.external.persistent` が受け取ったものの送り先 */
 export interface PersistentSink {
-    endCycle(): void;
+    endGame(): void;
     updateSnapshotPlay(patch: ScoreboardPatch): void;
     updateSnapshotPlayer(playerId: string, patch: ScoreboardPatch): void;
 }
@@ -20,7 +20,7 @@ export interface PersistentExternalParameterObject {
      * ゲームからの申告を受け付けるか。
      *
      * WHY: 再開で追いついている間は、止める前と同じ処理をゲームがやり直すので、
-     * 申告済みの区切りをもう一度申告しうる。受け付けると、続きから動かした
+     * 申告済みの終了をもう一度申告しうる。受け付けると、続きから動かした
      * プレイをすぐに閉じてしまう
      */
     accepts: () => boolean;
@@ -34,7 +34,7 @@ export function createPersistentExternal(
     const plugin = new PersistentPlugin({
         limits: param.limits,
         backend: {
-            endCycle: () => sink.endCycle(),
+            endGame: () => sink.endGame(),
             record: (subject, patch, rejected) => {
                 for (const entry of rejected) {
                     console.warn("スナップショット成績の値を破棄しました", {
@@ -53,9 +53,9 @@ export function createPersistentExternal(
     });
     const external = plugin.createExternal();
     return {
-        endCycle: () => {
+        endGame: () => {
             if (accepts()) {
-                external.endCycle();
+                external.endGame();
             }
         },
         setSnapshotPlayRecord: (patch) => {

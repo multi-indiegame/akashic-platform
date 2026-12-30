@@ -65,7 +65,7 @@ export class PlayWorkerOutbox {
         );
     }
 
-    endCycle() {
+    endGame() {
         this._cycleEnded = true;
     }
 

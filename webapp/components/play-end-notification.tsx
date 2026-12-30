@@ -37,7 +37,7 @@ export function PlayEndNotification({
             case "SUSPEND":
                 return "ゲームが一時停止されました。再開されたら、もう一度参加してください。";
             case "CYCLE_END":
-                return "ゲームが一区切りしました。新しく始まったゲームに、もう一度参加してください。";
+                return "ゲームが終わりました。新しく始まったゲームに、もう一度参加してください。";
             case "INTERNAL_ERROR":
             default:
                 return "不明なエラーが発生したため、強制終了しました。";

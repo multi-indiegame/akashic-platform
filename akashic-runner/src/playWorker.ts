@@ -292,7 +292,7 @@ export class PlayWorker {
     }
 
     /**
-     * ゲームがサイクルの区切りを申告したことを akashic-server へ伝える。1 プレイで 1 回だけ伝える
+     * ゲームが正常に終わったと申告したことを akashic-server へ伝える。1 プレイで 1 回だけ伝える
      */
     _reportCycleEnded() {
         if (this._cycleEnded) {

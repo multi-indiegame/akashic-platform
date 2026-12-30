@@ -161,7 +161,7 @@ export const openapi = {
             PersistentExternalParameters: {
                 type: "object",
                 description:
-                    "常時起動型のプレイで、 サイクルの区切りとスナップショット成績を受け取るなら指定する。 指定したときだけ akashic-runner が投稿スクリプトに `g.game.external.persistent` を生やす。 再開で追いついている間の申告は受け付けない。",
+                    "常時起動型のプレイで、 ゲームの終了とスナップショット成績を受け取るなら指定する。 指定したときだけ akashic-runner が投稿スクリプトに `g.game.external.persistent` を生やす。 再開で追いついている間の申告は受け付けない。",
                 properties: {
                     limits: { $ref: "#/components/schemas/ScoreboardLimits" },
                     snapshotRecords: {

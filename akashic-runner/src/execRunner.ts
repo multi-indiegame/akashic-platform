@@ -1,6 +1,6 @@
 import type { AMFlow } from "@akashic/amflow";
 import { EventCode, JoinEvent, MessageEvent } from "@akashic/playlog";
-import { RunnerV3 } from "@akashic/headless-driver";
+import { RunnerV3, type RunnerV3Game } from "@akashic/headless-driver";
 import type { PlayEndReason } from "@multi-indiegame/amflow-client-event-schema";
 import type {
     PersistentPlayResume,
@@ -75,7 +75,7 @@ export interface ExecHost {
     scoreSink?: ScoreSink;
     /** チーム構成を受け取るときだけ指定する */
     teamSink?: TeamSink;
-    /** サイクルの区切りとスナップショット成績を受け取るときだけ指定する */
+    /** ゲームの終了とスナップショット成績を受け取るときだけ指定する */
     persistentSink?: PersistentSink;
 }
 
@@ -105,6 +105,10 @@ export class ExecRunner {
     /** 再開で、パッシブとして追いついている途中か */
     _catchingUp = false;
     _resumeError?: unknown;
+    /** ゲームが正常に終わったと申告したか */
+    _gameEnded = false;
+    /** ゲームが `g.game.terminateGame()` で止まったか */
+    _terminated = false;
 
     constructor(
         param: StartPlayRequest,
@@ -152,6 +156,7 @@ export class ExecRunner {
                         `failed to start runner (runnerId = "${runner.runnerId}", playId = "${playId}")`,
                     );
                 }
+                this._watchTermination(game);
                 this._initGame(amflow);
             },
         );
@@ -184,12 +189,14 @@ export class ExecRunner {
                     `failed to start runner (runnerId = "${runner.runnerId}", playId = "${this._param.playId}")`,
                 );
             }
+            this._watchTermination(game);
             const nextAge = await catchUpAndPromote({
                 runner,
                 game,
                 latestFrame,
                 activePlayToken: this._param.playToken,
                 options: this._resumeOptions,
+                throwIfFailed: () => this._throwResumeError(),
             });
             this._catchingUp = false;
             this._throwResumeError();
@@ -249,7 +256,19 @@ export class ExecRunner {
             ...(persistentSink && {
                 persistent: createPersistentExternal({
                     playId: this._param.playId,
-                    sink: persistentSink,
+                    sink: {
+                        endGame: () => {
+                            this._gameEnded = true;
+                            persistentSink.endGame();
+                        },
+                        updateSnapshotPlay: (patch) =>
+                            persistentSink.updateSnapshotPlay(patch),
+                        updateSnapshotPlayer: (playerId, patch) =>
+                            persistentSink.updateSnapshotPlayer(
+                                playerId,
+                                patch,
+                            ),
+                    },
                     limits: this._param.persistentExternal?.limits,
                     accepts: () => !this._catchingUp,
                 }),
@@ -430,6 +449,59 @@ export class ExecRunner {
             this._report("INTERNAL_ERROR", "runtime-error");
         });
         return runner;
+    }
+
+    /**
+     * 常時起動型のプレイで、ゲームが `g.game.terminateGame()` で止まったことを知る。
+     *
+     * WHY: エンジンは止まったことを外へ知らせない。止まったゲームはエラーを出さずに
+     * 進まなくなるだけで、プレイは開いたまま残る。知る手段が公開されていないため、
+     * エンジンが止まるときに呼ぶ内部のメソッドを差し替える
+     */
+    _watchTermination(game: RunnerV3Game) {
+        if (!this._param.persistent) {
+            return;
+        }
+        const engine = game as unknown as {
+            _isTerminated?: boolean;
+            _terminateGame: () => void;
+        };
+        const terminate = engine._terminateGame.bind(engine);
+        engine._terminateGame = () => {
+            terminate();
+            this._onTerminated();
+        };
+        // WHY: 最初のシーンのアセットを読み込めないと、起動を待つ間に止まっている
+        if (engine._isTerminated) {
+            this._onTerminated();
+        }
+    }
+
+    /**
+     * 終了を申告して止まったゲームは、申告を受けた akashic-server がプレイを閉じる。
+     * 申告せずに止まったゲームは、アセットを読み込めなかったときなどにエンジンが
+     * 止めたものとして、エラーで止まったプレイと同じに扱う
+     */
+    _onTerminated() {
+        if (this._terminated) {
+            return;
+        }
+        this._terminated = true;
+        if (this._gameEnded) {
+            return;
+        }
+        if (this._resuming) {
+            this._resumeError ??= new Error(
+                "the game was terminated while resuming",
+            );
+            return;
+        }
+        this._crashing = true;
+        console.error(
+            "ゲームが終了を申告せずに止まりました。アセットを読み込めなかったか、g.game.terminateGame() を直接呼んだ可能性があります。ゲームを終えるときは @multi-indiegame/akashic-persistent の endGame() を使ってください。",
+            { playId: this._param.playId },
+        );
+        this._report("INTERNAL_ERROR", "runtime-error");
     }
 
     _initGame(amflow: AMFlow) {

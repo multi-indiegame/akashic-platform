@@ -67,7 +67,8 @@ export interface PersistentExternalParameters {
 }
 
 /**
- * akashic-runner が akashic-server に対して送信する、ゲームがサイクルの区切りを申告したことの通知。
+ * akashic-runner が akashic-server に対して送信する、ゲームが正常に終わったと申告したことの通知。
+ * akashic-server はこれをサイクルの終わりとして扱う。
  */
 export interface CycleEndedRequest {
     playId: number;
@@ -147,7 +148,7 @@ export interface StartPlayRequest {
      */
     persistent?: PersistentPlayParameters;
     /**
-     * 常時起動型のプレイで、サイクルの区切りとスナップショット成績を受け取るなら指定する。
+     * 常時起動型のプレイで、ゲームの終了とスナップショット成績を受け取るなら指定する。
      * 省略すると `g.game.external.persistent` を生やさない。
      */
     persistentExternal?: PersistentExternalParameters;

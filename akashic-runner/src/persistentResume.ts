@@ -30,6 +30,8 @@ export interface CatchUpParameters {
     latestFrame: number;
     activePlayToken: string;
     options: PersistentResumeOptions;
+    /** 追いつく途中でゲームが続けられなくなっていたら投げる */
+    throwIfFailed: () => void;
 }
 
 /**
@@ -44,6 +46,7 @@ export interface CatchUpParameters {
 export async function catchUpAndPromote(param: CatchUpParameters) {
     const { runner, game, latestFrame, activePlayToken, options } = param;
     await runner.advanceLatest(options.catchUpTimeoutMs);
+    param.throwIfFailed();
     // WHY: advanceLatest() は残りの Tick が少ないと、最後の Tick を進めずに戻る
     let steps = 0;
     while (game.age <= latestFrame) {
@@ -55,6 +58,8 @@ export async function catchUpAndPromote(param: CatchUpParameters) {
         const age = game.age;
         await runner.step();
         steps++;
+        // WHY: 止まったゲームは age が進まない。step() の回数を使い切るまで待たせない
+        param.throwIfFailed();
         if (game.age === age) {
             // WHY: Tick がないと返ってくると、game-driver は次に取りに行くまで 10 秒ほど待つ。
             // その間に step() の回数を使い切らないよう、間を置いて取り直す

@@ -36,7 +36,7 @@ export const externalPluginInfos: Record<string, ExternalPluginInfo> = {
     },
     persistent: {
         description:
-            "常時起動型のゲームで、サイクルの区切りとスナップショット成績をサービスに伝えるプラグインです。常時起動型ではないゲームでは使えません。",
+            "常時起動型のゲームで、ゲームの終了とスナップショット成績をサービスに伝えるプラグインです。常時起動型ではないゲームでは使えません。",
     },
     playerBan: {
         description:

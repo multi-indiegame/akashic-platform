@@ -56,7 +56,7 @@ function closedMessage(
     }
     if (persistentStatus === "CLOSED") {
         return currentPlayId != null
-            ? "このゲームは一区切りして、新しいゲームが始まっています。"
+            ? "このゲームは終わり、新しいゲームが始まっています。"
             : "このゲームは終了しています。";
     }
     return "この部屋はすでに終了しています。";

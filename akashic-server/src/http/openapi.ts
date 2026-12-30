@@ -808,9 +808,9 @@ export const openapi = {
         "/internal/persistent/cycle-ended": {
             post: {
                 summary:
-                    "[internal] Receive the end of a cycle declared by a persistent game (X-Akashic-Internal-Token = SERVER_RUNNER_API_TOKEN)",
+                    "[internal] Receive the normal end of a persistent game, which ends the cycle (X-Akashic-Internal-Token = SERVER_RUNNER_API_TOKEN)",
                 description:
-                    "常時起動型のゲームがサイクルの区切りを申告したことを伝える。 akashic-server はすぐに応答し、 そのプレイを閉じて記録を確定してから、 最新のバージョンで新しいプレイを最初から動かす。 2 回目以降の申告は何もしない。",
+                    "常時起動型のゲームが正常に終わったと申告したことを伝える。 akashic-server はこれをサイクルの終わりとして扱い、 すぐに応答してから、 そのプレイを閉じて記録を確定し、 最新のバージョンで新しいプレイを最初から動かす。 2 回目以降の申告は何もしない。",
                 requestBody: {
                     required: true,
                     content: {
