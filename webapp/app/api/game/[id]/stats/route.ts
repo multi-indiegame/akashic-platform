@@ -15,15 +15,26 @@ export async function GET(
     }
     const requested = req.nextUrl.searchParams.get("period");
     const period: StatsPeriod =
-        requested === "recent" || requested === "month" ? requested : "all";
+        requested === "recent" || requested === "month" || requested === "cycle"
+            ? requested
+            : "all";
     const month = req.nextUrl.searchParams.get("month") ?? undefined;
     if (period === "month" && (!month || !isValidMonth(month))) {
+        return NextResponse.json({ ok: false, reason: "InvalidParams" });
+    }
+    const cycle = Number(req.nextUrl.searchParams.get("cycle"));
+    if (period === "cycle" && (!Number.isInteger(cycle) || cycle < 1)) {
         return NextResponse.json({ ok: false, reason: "InvalidParams" });
     }
     try {
         const res = NextResponse.json<GameStatsResponse>({
             ok: true,
-            data: await fetchGameStats(gameId, period, month),
+            data: await fetchGameStats(
+                gameId,
+                period,
+                month,
+                period === "cycle" ? cycle : undefined,
+            ),
         });
         // 閲覧が集中しても DB にそのまま流さない。動きの速いデータではない
         // WHY: 掲載の取りやめもこの期限が過ぎてから反映される。60 秒で消えるので、

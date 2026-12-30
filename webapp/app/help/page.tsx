@@ -360,7 +360,7 @@ export default function HelpPage() {
                             つの部屋が動き続けます。
                             <br />
                             "scoreboard" と組み合わせると、1 サイクルの記録が 1
-                            回のプレイの記録として統計に載ります。
+                            回のプレイの記録として統計に載ります。統計ページの「サイクル別」では、サイクルごとのランキングを見られます。
                             <br />
                             <code>endGame()</code> を使わずに{" "}
                             <code>g.game.terminateGame()</code>{" "}

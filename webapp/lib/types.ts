@@ -636,7 +636,7 @@ export interface MyScoreboard {
 }
 
 /** 統計の期間。歴代か、直近 30 日か */
-export type StatsPeriod = "all" | "recent" | "month";
+export type StatsPeriod = "all" | "recent" | "month" | "cycle";
 
 /** @multi-indiegame/akashic-scoreboard の RECORD_KEY_PATTERN */
 const RECORD_KEY_PATTERN = /^[a-zA-Z0-9_:-]{1,32}$/;
@@ -717,6 +717,14 @@ export interface ScoreTotal {
     };
 }
 
+/** 常時起動型のゲームで終えたサイクル */
+export interface StatsCycle {
+    /** ゲームの中での通し番号。1 から */
+    number: number;
+    startedAt: Date;
+    endedAt: Date;
+}
+
 export interface GameStats {
     gameId: number;
     period: StatsPeriod;
@@ -726,6 +734,10 @@ export interface GameStats {
     formatVersion?: number;
     /** 選べる月の一覧（新しい順）。凍結済みの月だけが並ぶ */
     months: string[];
+    /** period が "cycle" のときの対象のサイクルの通し番号 */
+    cycle?: number;
+    /** 選べるサイクルの一覧（新しい順）。常時起動型のゲームで、終えたサイクルがあるときだけ並ぶ */
+    cycles: StatsCycle[];
     /** 「遊んだ回数」で棒グラフを止めているか */
     playRankingChartHidden: boolean;
     playRanking: ScoreEntry[];

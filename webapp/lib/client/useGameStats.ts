@@ -21,13 +21,23 @@ const fetcher = async (url: string) => {
     return res.data;
 };
 
-export function useGameStats(id: string, period: StatsPeriod, month?: string) {
+export function useGameStats(
+    id: string,
+    period: StatsPeriod,
+    month?: string,
+    cycle?: number,
+) {
     const query =
         period === "month"
             ? `period=month&month=${month ?? ""}`
-            : `period=${period}`;
+            : period === "cycle"
+              ? `period=cycle&cycle=${cycle ?? ""}`
+              : `period=${period}`;
+    const ready =
+        (period !== "month" || !!month) &&
+        (period !== "cycle" || cycle != null);
     const { isLoading, data, error } = useSWR(
-        period === "month" && !month ? null : `/api/game/${id}/stats?${query}`,
+        ready ? `/api/game/${id}/stats?${query}` : null,
         fetcher,
     );
     return {

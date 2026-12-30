@@ -10,7 +10,7 @@ import { PersistentPlayError } from "./persistentError";
 import { createPlayPausedNotification } from "./persistentNotification";
 import type { PersistentSaveArea } from "./persistentSaveArea";
 import type { PersistentWatcherOptions } from "./persistentWatcher";
-import { settleScoreRecords } from "./scoreboard";
+import { recordScoreCycle, settleScoreRecords } from "./scoreboard";
 import { logSafe } from "./logSafe";
 
 // 投稿者の操作と重なったとき、次のサイクルを始め直す回数と間隔
@@ -662,6 +662,7 @@ export class RunnerManager {
                     if (closed.status !== "CLOSED") {
                         return;
                     }
+                    await recordScoreCycle(playId);
                     try {
                         await this._startPersistent({
                             gameId,

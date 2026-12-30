@@ -42,15 +42,19 @@ export function GameStatsView({
     stats,
     period,
     month,
+    cycle,
     onPeriodChange,
     onMonthChange,
+    onCycleChange,
 }: {
     title: string;
     stats: GameStats;
     period: StatsPeriod;
     month?: string;
+    cycle?: number;
     onPeriodChange: (period: StatsPeriod) => void;
     onMonthChange: (month: string) => void;
+    onCycleChange: (cycle: number) => void;
 }) {
     const empty =
         stats.playRanking.length === 0 &&
@@ -71,40 +75,31 @@ export function GameStatsView({
                 <Tab value="all" label="歴代" />
                 <Tab value="recent" label="直近1ヶ月" />
                 {stats.months.length > 0 && <Tab value="month" label="月別" />}
+                {stats.cycles.length > 0 && (
+                    <Tab value="cycle" label="サイクル別" />
+                )}
             </Tabs>
             {period === "month" && (
-                <TextField
-                    select
-                    size="small"
+                <PeriodSelect
                     label="月"
                     value={month ?? ""}
-                    onChange={(ev) => onMonthChange(ev.target.value)}
-                    sx={{ maxWidth: 200 }}
-                    slotProps={{
-                        select: {
-                            MenuProps: {
-                                slotProps: {
-                                    paper: {
-                                        // WHY: 月は年単位で積み上がるので、5 件強で
-                                        // 切って続きがあるとわかるようにする
-                                        sx: {
-                                            maxHeight: {
-                                                xs: 48 * 5.5 + 8,
-                                                sm: 36 * 5.5 + 8,
-                                            },
-                                        },
-                                    },
-                                },
-                            },
-                        },
-                    }}
-                >
-                    {stats.months.map((value) => (
-                        <MenuItem key={value} value={value}>
-                            {value.replace("-", "年")}月
-                        </MenuItem>
-                    ))}
-                </TextField>
+                    onChange={onMonthChange}
+                    options={stats.months.map((value) => ({
+                        value,
+                        label: `${value.replace("-", "年")}月`,
+                    }))}
+                />
+            )}
+            {period === "cycle" && (
+                <PeriodSelect
+                    label="サイクル"
+                    value={cycle != null ? String(cycle) : ""}
+                    onChange={(value) => onCycleChange(Number(value))}
+                    options={stats.cycles.map((item) => ({
+                        value: String(item.number),
+                        label: `サイクル ${item.number}（${format(new Date(item.endedAt), "yyyy/MM/dd HH:mm")} に終了）`,
+                    }))}
+                />
             )}
             {empty ? (
                 <Card variant="outlined">
@@ -148,8 +143,60 @@ export function GameStatsView({
                 ここに表示されるのは、ゲーム内で名前を使って参加した人の記録だけです。匿名で参加した場合は表示されません。
                 {period === "month" &&
                     "月別の記録は、その月の終わりに有効だった見せ方の設定で固定されます。"}
+                {period === "cycle" &&
+                    "サイクル別の記録は、そのサイクルが終わったときに有効だった見せ方の設定で固定されます。"}
             </Typography>
         </Stack>
+    );
+}
+
+/**
+ * 月やサイクルを選ぶ欄。
+ */
+function PeriodSelect({
+    label,
+    value,
+    onChange,
+    options,
+}: {
+    label: string;
+    value: string;
+    onChange: (value: string) => void;
+    options: { value: string; label: string }[];
+}) {
+    return (
+        <TextField
+            select
+            size="small"
+            label={label}
+            value={value}
+            onChange={(ev) => onChange(ev.target.value)}
+            sx={{ maxWidth: "100%", alignSelf: "flex-start", minWidth: 200 }}
+            slotProps={{
+                select: {
+                    MenuProps: {
+                        slotProps: {
+                            paper: {
+                                // WHY: 月もサイクルも積み上がるので、5 件強で
+                                // 切って続きがあるとわかるようにする
+                                sx: {
+                                    maxHeight: {
+                                        xs: 48 * 5.5 + 8,
+                                        sm: 36 * 5.5 + 8,
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            }}
+        >
+            {options.map((option) => (
+                <MenuItem key={option.value} value={option.value}>
+                    {option.label}
+                </MenuItem>
+            ))}
+        </TextField>
     );
 }
 

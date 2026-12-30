@@ -63,7 +63,7 @@ async function postDrainToWebapp(body: { enabled: boolean; reason?: string }) {
 }
 
 /**
- * 月別アーカイブへの凍結を webapp に行わせる。
+ * 月別アーカイブと、その月に記録を確定したサイクルの凍結を webapp に行わせる。
  *
  * - `archived`: 凍結済み
  * - `empty`: アーカイブに載せる情報が無い
@@ -419,11 +419,15 @@ export class HttpServer {
                             where: { month: { lt: cutoff } },
                         },
                     );
+                    const cycles = await prisma.scoreCycle.deleteMany({
+                        where: { endedAt: { lt: cutoffDate } },
+                    });
                     res.json({
                         ok: true,
                         retentionMonths,
                         cutoff,
                         deleted: count,
+                        deletedCycles: cycles.count,
                     });
                 } catch (err) {
                     res.status(500).json({

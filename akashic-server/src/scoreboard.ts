@@ -64,6 +64,52 @@ export async function settleScoreRecords(
 }
 
 /**
+ * 常時起動型のゲームのサイクルを、サイクルごとのスコアボードの一覧に加える。
+ * 同じプレイを何度渡しても 1 つにとどめる。
+ *
+ * WHY: 失敗しても例外を投げない。サイクルの記録は全体の統計には載るので、
+ * 欠けるのはサイクルごとのスコアボードの 1 回分だけで済む
+ */
+export async function recordScoreCycle(playId: number): Promise<void> {
+    await retryScoreTask(
+        () =>
+            prisma.$transaction(async (tx) => {
+                const existing = await tx.scoreCycle.findUnique({
+                    where: { playId },
+                    select: { playId: true },
+                });
+                if (existing) {
+                    return;
+                }
+                const play = await tx.play.findUniqueOrThrow({
+                    where: { id: playId },
+                    select: {
+                        createdAt: true,
+                        endedAt: true,
+                        content: { select: { gameId: true } },
+                    },
+                });
+                const gameId = play.content.gameId;
+                const game = await tx.game.update({
+                    where: { id: gameId },
+                    data: { cycleCount: { increment: 1 } },
+                    select: { cycleCount: true },
+                });
+                await tx.scoreCycle.create({
+                    data: {
+                        playId,
+                        gameId,
+                        number: game.cycleCount,
+                        startedAt: play.createdAt,
+                        endedAt: play.endedAt ?? new Date(),
+                    },
+                });
+            }),
+        `failed to record score cycle (playId = "${playId}")`,
+    );
+}
+
+/**
  * 常時起動型のプレイの、進行中の記録の控えを読む
  */
 export async function loadScoreState(

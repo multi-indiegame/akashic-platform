@@ -117,6 +117,10 @@ model Game {
   /// WHY: 常時起動型の成績はサイクルごと、通常のゲームの成績は部屋ごとに記録する。
   /// 途中で変わると、同じゲームの集計に単位の違う記録が混ざる。
   persistent     Boolean             @default(false)
+  /// 常時起動型のゲームで、これまでに終えたサイクルの数。ScoreCycle の通し番号を振るのに使う。
+  ///
+  /// WHY: ScoreCycle の行から数えない。保持期間を過ぎた行を消すと、番号が振り直されてしまう
+  cycleCount     Int                 @default(0)
   playCount      Int                 @default(0)
   versions       Content[]
   feedbacks      FeedbackPost[]
@@ -131,6 +135,7 @@ model Game {
   scoreTitleDefs ScoreTitleDef[]
   scoreTitles    ScoreTitle[]
   scoreArchives  ScoreboardArchive[]
+  scoreCycles    ScoreCycle[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -913,4 +918,32 @@ model ScoreboardArchive {
 
   @@unique([gameId, month])
   @@index([gameId, month])
+}
+
+/// 常時起動型のゲームのサイクル。ゲームが正常に終わったと申告して閉じたプレイ 1 つが 1 サイクル。
+/// サイクルごとのスコアボードの一覧と、その凍結の台帳を兼ねる。
+///
+/// WHY: プレイの行とは別に持つ。生レコード (ScoreRecord) を消したあとも、
+/// 凍結したサイクルを一覧から選べるようにする
+model ScoreCycle {
+  /// そのサイクルを動かしたプレイ
+  playId        Int       @id
+  gameId        Int
+  /// ゲームの中での通し番号。1 から
+  number        Int
+  startedAt     DateTime
+  endedAt       DateTime
+  /// 凍結した集計の置き場所。凍結するまでは null
+  s3Key         String?
+  /// 凍結したときのフォーマットの版。凍結するまでは null
+  formatVersion Int?
+  /// 凍結した日時。凍結するまでは null
+  archivedAt    DateTime?
+
+  createdAt DateTime @default(now())
+
+  game Game @relation(fields: [gameId], references: [id], onDelete: Cascade)
+
+  @@unique([gameId, number])
+  @@index([gameId, endedAt])
 }

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyInternalRequest } from "@/lib/server/internal-signature";
 import {
+    ensureCycleArchives,
     ensureMonthlyArchive,
     isClosedMonth,
     isValidMonth,
@@ -16,7 +17,8 @@ function noStoreJson(body: unknown, status = 200) {
 }
 
 /**
- * 閉じた月の集計を凍結する。manager-server が生レコードを消す前に呼ぶ
+ * 閉じた月の集計と、その月に生レコードを持つサイクルの集計を凍結する。
+ * manager-server が生レコードを消す前に呼ぶ
  */
 export async function POST(req: NextRequest) {
     const verified = await verifyInternalRequest(req, "x-internal");
@@ -62,8 +64,16 @@ export async function POST(req: NextRequest) {
         );
     }
 
+    const results = [
+        await ensureMonthlyArchive(gameId, month),
+        await ensureCycleArchives(gameId, month),
+    ];
     return noStoreJson({
         ok: true,
-        result: await ensureMonthlyArchive(gameId, month),
+        result: results.includes("failed")
+            ? "failed"
+            : results.includes("archived")
+              ? "archived"
+              : "empty",
     });
 }
