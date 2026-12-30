@@ -42,7 +42,7 @@ const playViewSelect = {
     isLimited: true,
     requireSignIn: true,
     chatEnabled: true,
-    isActive: true,
+    status: true,
     joinWord: true,
     inviteHash: true,
     createdAt: true,
@@ -66,6 +66,7 @@ const playViewSelect = {
                     description: true,
                     credit: true,
                     streaming: true,
+                    persistent: true,
                     playCount: true,
                     publisher: {
                         select: {
@@ -90,6 +91,7 @@ async function closedPlayResponse(
     isGameMaster: boolean,
 ): Promise<NextResponse<PlayResponse>> {
     const iconURL = `${publicContentBaseUrl}/${play.contentId}/${play.content.icon}`;
+    const persistent = play.content.game.persistent;
     return NextResponse.json({
         ok: true,
         data: {
@@ -100,6 +102,16 @@ async function closedPlayResponse(
             chatEnabled: play.chatEnabled,
             createdAt: play.createdAt,
             endedAt: play.endedAt ?? undefined,
+            ...(persistent && {
+                // WHY: DB で動いていることになっていても、akashic-server が動かしていなければ
+                // 参加できない。止めたあとの再開を待つ間と同じに扱う
+                persistentStatus:
+                    play.status === "CLOSED" ? "CLOSED" : "PAUSED",
+                currentPlayId: await findCurrentPersistentPlayId(
+                    play.content.game.id,
+                    play.id,
+                ),
+            }),
             isGameMaster,
             gameMaster: {
                 userId: play.gmUser?.id ?? undefined,
@@ -123,11 +135,27 @@ async function closedPlayResponse(
                 contentId: play.contentId,
                 isFavorited: await isFavorited(user, play.content.game.id),
                 hasScoreboard: hasScoreboard(play.content),
+                persistent: play.content.game.persistent,
                 createdAt: play.content.game.createdAt,
                 updatedAt: play.content.game.updatedAt,
             },
         },
     });
+}
+
+/**
+ * 常時起動型のゲームで、いま参加できる部屋を探す。指定した部屋は除く
+ */
+async function findCurrentPersistentPlayId(gameId: number, exceptId: number) {
+    const current = await prisma.play.findFirst({
+        where: {
+            id: { not: exceptId },
+            status: "ACTIVE",
+            content: { gameId },
+        },
+        select: { id: true },
+    });
+    return current?.id;
 }
 
 export async function GET(
@@ -172,7 +200,7 @@ export async function GET(
             user,
             ownerToken,
         );
-        if (!play.isActive) {
+        if (play.status !== "ACTIVE") {
             return closedPlayResponse(play, user, isOwner);
         }
         const denied = await checkLimitedPlayAccess(
@@ -210,7 +238,7 @@ export async function GET(
         const res = NextResponse.json<PlayResponse>({
             ok: true,
             data: {
-                isActive: play.isActive,
+                isActive: true,
                 playToken,
                 playerId: gamePlayerId(user),
                 playName: play.name,
@@ -250,6 +278,7 @@ export async function GET(
                     contentId: play.contentId,
                     isFavorited: await isFavorited(user, play.content.game.id),
                     hasScoreboard: hasScoreboard(play.content),
+                    persistent: play.content.game.persistent,
                     createdAt: play.content.game.createdAt,
                     updatedAt: play.content.game.updatedAt,
                 },

@@ -1,6 +1,7 @@
 import { Server, createServer } from "node:http";
-import express from "express";
+import express, { Response } from "express";
 import cors from "cors";
+import type { StartPoint } from "@akashic/amflow";
 import type { Event } from "@akashic/playlog";
 import type {
     PlayEndReason,
@@ -8,6 +9,10 @@ import type {
 } from "@multi-indiegame/amflow-server-event-schema";
 import { AMFlowServerManager } from "./AMFlowServerManager";
 import { PlayManager } from "./PlayManager";
+import {
+    PersistentPlayError,
+    PersistentPlayErrorCode,
+} from "./PersistentValkeyAMFlowStore";
 import { logSafe } from "./logSafe";
 
 interface HttpServerParameterObject {
@@ -19,7 +24,45 @@ interface HttpServerParameterObject {
      */
     allowOrigins?: string[];
     adminApiToken: string;
+    /**
+     * 管理 API が受け付ける JSON 本文の上限。StartPoint を丸ごと受け取る
+     * API があるため、express の既定 (100kb) より大きくする
+     */
+    adminBodyLimit: string;
 }
+
+const persistentErrorStatus: Record<PersistentPlayErrorCode, number> = {
+    AlreadyExists: 409,
+    NoSavedState: 404,
+    Running: 409,
+    Busy: 409,
+    NotRunning: 404,
+    StartPointNotFound: 404,
+    InvalidStartPoints: 400,
+};
+
+const sendPersistentError = (
+    res: Response,
+    err: unknown,
+    action: string,
+    playId: string,
+) => {
+    const message = `failed to ${action}. (playId = "${playId}", cause = "${(err as Error).message}")`;
+    if (err instanceof PersistentPlayError) {
+        res.status(persistentErrorStatus[err.code]).json({
+            ok: false,
+            reason: err.code,
+            message,
+        });
+        return;
+    }
+    console.error('failed to %s (playId = "%s")', action, logSafe(playId), err);
+    res.status(422).json({
+        ok: false,
+        reason: "UnprocessableEntity",
+        message,
+    });
+};
 
 export class HttpServer {
     _basePath: string;
@@ -28,6 +71,7 @@ export class HttpServer {
     _publicHttp: Server;
     _adminHttp: Server;
     _adminApiToken: string;
+    _adminBodyLimit: string;
 
     constructor(param: HttpServerParameterObject) {
         this._basePath = param.basePath;
@@ -37,6 +81,7 @@ export class HttpServer {
             throw new Error("STORAGE_ADMIN_TOKEN is required");
         }
         this._adminApiToken = param.adminApiToken;
+        this._adminBodyLimit = param.adminBodyLimit;
         const { publicHttp, adminHttp } = this._createHttp(param.allowOrigins);
         this._publicHttp = publicHttp;
         this._adminHttp = adminHttp;
@@ -82,7 +127,7 @@ export class HttpServer {
         publicApp.use(this._basePath, publicRouter);
 
         const adminApp = express();
-        adminApp.use(express.json());
+        // 大きな本文を読む前に弾くため、認証を本文の解析より先に置く
         adminApp.use((req, res, next) => {
             if (
                 req.header("x-akashic-internal-token") !== this._adminApiToken
@@ -92,6 +137,7 @@ export class HttpServer {
             }
             next();
         });
+        adminApp.use(express.json({ limit: this._adminBodyLimit }));
         const adminRouter = express.Router();
         adminApp.use(this._basePath, adminRouter);
 
@@ -277,6 +323,145 @@ export class HttpServer {
             }
         });
 
+        this._addPersistentRoutes(adminRouter);
+
         return { publicHttp, adminHttp };
+    }
+
+    /**
+     * 常時起動型のプレイの管理 API。プレイの終了は通常のプレイと同じ /end を使う
+     */
+    _addPersistentRoutes(router: express.Router) {
+        router.get("/persistent/start", async (req, res) => {
+            const playId = req.query.playId?.toString();
+            if (!playId) {
+                res.status(400).json({ ok: false, reason: "MissingPlayId" });
+                return;
+            }
+            try {
+                const playToken =
+                    await this._amfManager.startPersistent(playId);
+                res.json({ playToken });
+            } catch (err) {
+                sendPersistentError(res, err, "start", playId);
+            }
+        });
+
+        router.get("/persistent/resume", async (req, res) => {
+            const playId = req.query.playId?.toString();
+            if (!playId) {
+                res.status(400).json({ ok: false, reason: "MissingPlayId" });
+                return;
+            }
+            try {
+                res.json(await this._amfManager.resumePersistent(playId));
+            } catch (err) {
+                sendPersistentError(res, err, "resume", playId);
+            }
+        });
+
+        router.post("/persistent/restore", async (req, res) => {
+            const playId = req.query.playId?.toString();
+            const { startPoints } = (req.body ?? {}) as {
+                startPoints?: StartPoint[];
+            };
+            if (!playId) {
+                res.status(400).json({ ok: false, reason: "MissingPlayId" });
+                return;
+            }
+            if (!Array.isArray(startPoints)) {
+                res.status(400).json({ ok: false, reason: "InvalidParams" });
+                return;
+            }
+            try {
+                res.json(
+                    await this._amfManager.restorePersistent(
+                        playId,
+                        startPoints,
+                    ),
+                );
+            } catch (err) {
+                sendPersistentError(res, err, "restore", playId);
+            }
+        });
+
+        router.get("/persistent/status", async (req, res) => {
+            const playId = req.query.playId?.toString();
+            if (!playId) {
+                res.status(400).json({ ok: false, reason: "MissingPlayId" });
+                return;
+            }
+            try {
+                const status =
+                    await this._amfManager.getPersistentStatus(playId);
+                if (!status) {
+                    throw new PersistentPlayError(
+                        "NoSavedState",
+                        "no saved state was found.",
+                    );
+                }
+                res.json(status);
+            } catch (err) {
+                sendPersistentError(res, err, "get status", playId);
+            }
+        });
+
+        router.get("/persistent/startpoint", async (req, res) => {
+            const playId = req.query.playId?.toString();
+            const id = parseInt(req.query.id?.toString() ?? "");
+            if (!playId || Number.isNaN(id)) {
+                res.status(400).json({ ok: false, reason: "InvalidParams" });
+                return;
+            }
+            try {
+                const startPoint =
+                    await this._amfManager.readPersistentStartPoint(playId, id);
+                if (startPoint == null) {
+                    throw new PersistentPlayError(
+                        "StartPointNotFound",
+                        `startPoint (id = ${id}) was not found.`,
+                    );
+                }
+                // Valkey に置いた JSON 文字列をそのまま返す
+                res.type("application/json").send(startPoint);
+            } catch (err) {
+                sendPersistentError(res, err, "get startPoint", playId);
+            }
+        });
+
+        router.get("/persistent/prune", async (req, res) => {
+            const playId = req.query.playId?.toString();
+            const startPointId = parseInt(
+                req.query.startPointId?.toString() ?? "",
+            );
+            if (!playId || Number.isNaN(startPointId)) {
+                res.status(400).json({ ok: false, reason: "InvalidParams" });
+                return;
+            }
+            try {
+                const result = await this._amfManager.prunePersistent(
+                    playId,
+                    startPointId,
+                );
+                res.json({ ok: true, ...result });
+            } catch (err) {
+                sendPersistentError(res, err, "prune", playId);
+            }
+        });
+
+        router.get("/persistent/delete", async (req, res) => {
+            const playId = req.query.playId?.toString();
+            if (!playId) {
+                res.status(400).json({ ok: false, reason: "MissingPlayId" });
+                return;
+            }
+            try {
+                const removedKeys =
+                    await this._amfManager.deletePersistent(playId);
+                res.json({ ok: true, removedKeys });
+            } catch (err) {
+                sendPersistentError(res, err, "delete", playId);
+            }
+        });
     }
 }

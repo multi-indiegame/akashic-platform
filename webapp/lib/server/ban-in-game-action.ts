@@ -78,12 +78,12 @@ async function authorize(playId: number, targetPlayerId: string) {
         where: { id: playId },
         select: {
             id: true,
-            isActive: true,
+            status: true,
             gameMasterId: true,
             gmUserId: true,
         },
     });
-    if (!play || !play.isActive) {
+    if (!play || play.status !== "ACTIVE") {
         return { ok: false, reason: "Unknown" } as const;
     }
     // コンテンツは webapp と同一オリジンで動きプラグインを経由せずここを叩ける。

@@ -21,6 +21,20 @@ export async function saveTeams(
     });
 }
 
+/**
+ * 再開するプレイの、チーム構成の通し番号を 0 に戻す。構成はそのまま残す。
+ *
+ * WHY: 再開した akashic-runner は通し番号を 1 から振り直す。止める前の番号が
+ * 残っていると、それを超えるまで新しい構成が保存されず、脱退した相手にも
+ * チームの発言が届く
+ */
+export async function resetTeamSeq(playId: number): Promise<void> {
+    await prisma.playTeamState.updateMany({
+        where: { playId },
+        data: { seq: 0 },
+    });
+}
+
 export function isTeamStates(value: unknown): value is TeamState[] {
     return (
         Array.isArray(value) &&

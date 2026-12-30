@@ -1,7 +1,25 @@
 import { Server } from "node:http";
 import express, { Express } from "express";
-import type { StartPlayRequest } from "@multi-indiegame/runner-ipc-schema";
+import type {
+    PersistentPlayParameters,
+    StartPlayRequest,
+} from "@multi-indiegame/runner-ipc-schema";
 import type { ExecManager } from "./execManager";
+
+const isValidPersistentParameters = (param: PersistentPlayParameters) => {
+    switch (param.type) {
+        case "new":
+            return true;
+        case "resume":
+            return (
+                typeof param.passivePlayToken === "string" &&
+                param.passivePlayToken !== "" &&
+                Number.isInteger(param.latestFrame)
+            );
+        default:
+            return false;
+    }
+};
 
 interface HttpServerParameterObject {
     manager: ExecManager;
@@ -39,7 +57,10 @@ export class HttpServer {
 
     _createHttp() {
         const app = express();
-        app.use(express.json());
+        // WHY: 常時起動型のプレイの再開では、scoreboard とスナップショット成績の記録を
+        // まとめて受け取る。akashic-server はどちらも 1 回の更新で 8mb まで
+        // 受け付けて保存するので、合わせた量を受け取れるようにする
+        app.use(express.json({ limit: "16mb" }));
         app.use((req, res, next) => {
             if (req.header("x-akashic-internal-token") !== this._apiToken) {
                 res.status(401).json({ ok: false, reason: "Unauthorized" });
@@ -60,7 +81,9 @@ export class HttpServer {
                 !body.configurationUrl ||
                 !body.playerId ||
                 !body.playerName ||
-                body.maxPreservingTickSize == null
+                body.maxPreservingTickSize == null ||
+                (body.persistent != null &&
+                    !isValidPersistentParameters(body.persistent))
             ) {
                 res.status(400).json({ ok: false, reason: "BadRequest" });
                 return;
@@ -75,6 +98,19 @@ export class HttpServer {
                     message: (err as Error).message,
                 });
             }
+        });
+
+        app.get("/plays/:playId", (req, res) => {
+            const playId = parseInt(req.params.playId);
+            if (Number.isNaN(playId)) {
+                res.status(400).json({ ok: false, reason: "BadRequest" });
+                return;
+            }
+            if (!this._manager.has(playId)) {
+                res.status(404).json({ ok: false, reason: "NotFound" });
+                return;
+            }
+            res.json({ ok: true });
         });
 
         app.post("/plays/:playId/stop", async (req, res) => {

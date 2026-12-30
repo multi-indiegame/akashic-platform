@@ -12,7 +12,7 @@ const getPlayInfo = cache(async (playId: number) => {
         select: {
             id: true,
             name: true,
-            isActive: true,
+            status: true,
             contentId: true,
             content: {
                 select: {
@@ -54,10 +54,11 @@ export async function generateMetadata({
     if (!info) {
         return {};
     }
-    const title = info.isActive
+    const isActive = info.status === "ACTIVE";
+    const title = isActive
         ? `${info.content.game.title}をプレイ中`
         : `${info.content.game.title}で遊んでいたよ`;
-    const description = info.isActive
+    const description = isActive
         ? `ただいまゲームプレイ中！ ${info.name}`
         : `みんなで一緒に遊んでいたよ！また新しい部屋を作ろう！`;
     const imageUrl = shareId
@@ -71,7 +72,7 @@ export async function generateMetadata({
     const canonical = `/play/${playId}?${canonicalQuery.toString()}`;
     return {
         metadataBase: new URL(publicBaseUrl),
-        title: `${info.name}${info.isActive ? "" : " (終了)"} - みんなでゲーム! 自作ゲーム投稿・プレイサイト`,
+        title: `${info.name}${isActive ? "" : " (終了)"} - みんなでゲーム! 自作ゲーム投稿・プレイサイト`,
         description,
         alternates: {
             canonical,

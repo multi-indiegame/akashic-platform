@@ -14,6 +14,7 @@ import {
     PlayExtendPayload,
 } from "@multi-indiegame/amflow-server-event-schema";
 import { ValkeyAMFlowStore } from "./ValkeyAMFlowStore";
+import { PersistentValkeyAMFlowStore } from "./PersistentValkeyAMFlowStore";
 
 interface AMFlowServerParameterObject {
     playId: string;
@@ -138,6 +139,27 @@ export class AMFlowServer {
         for (const client of this._clients) {
             client.emit(EmitEvent.PlayExtend, payload);
         }
+    }
+
+    /**
+     * 書き込み権限のある playToken をすべて失効させ、その接続を切る。
+     * 常時起動型のプレイを再開する前に、古いアクティブインスタンスが
+     * Tick を書き続けないようにする
+     */
+    async revokeActiveTokens() {
+        if (!(this._store instanceof PersistentValkeyAMFlowStore)) {
+            return;
+        }
+        const tokens = await this._store.listTokens("active");
+        for (const token of tokens) {
+            await this.kick(token);
+        }
+    }
+
+    getPersistentStore() {
+        return this._store instanceof PersistentValkeyAMFlowStore
+            ? this._store
+            : null;
     }
 
     getParticipants() {

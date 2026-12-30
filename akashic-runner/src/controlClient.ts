@@ -1,6 +1,8 @@
 import type {
     AssetRequest,
+    CycleEndedRequest,
     PlayEndedRequest,
+    ScoreboardRecords,
 } from "@multi-indiegame/runner-ipc-schema";
 import { LogSender } from "./logSender";
 import { ScoreSender } from "./scoreSender";
@@ -43,12 +45,49 @@ export class ControlClient {
         return new LogSender(this._baseUrl, this._token, playId);
     }
 
-    openScoreSender(playId: number) {
-        return new ScoreSender(this._baseUrl, this._token, playId);
+    openScoreSender(playId: number, records?: ScoreboardRecords) {
+        return new ScoreSender({
+            baseUrl: this._baseUrl,
+            token: this._token,
+            playId,
+            path: "/scoreboard",
+            name: "scoreboard",
+            records,
+        });
+    }
+
+    openSnapshotScoreSender(playId: number, records?: ScoreboardRecords) {
+        return new ScoreSender({
+            baseUrl: this._baseUrl,
+            token: this._token,
+            playId,
+            path: "/persistent/snapshot-score",
+            name: "スナップショット成績",
+            records,
+        });
     }
 
     openTeamSender(playId: number) {
         return new TeamSender(this._baseUrl, this._token, playId);
+    }
+
+    async reportCycleEnded(payload: CycleEndedRequest) {
+        const res = await fetch(
+            `${this._baseUrl}/internal/persistent/cycle-ended`,
+            {
+                method: "POST",
+                headers: {
+                    "content-type": "application/json",
+                    "x-akashic-internal-token": this._token,
+                },
+                body: JSON.stringify(payload),
+            },
+        );
+        if (res.status !== 200) {
+            throw new Error(
+                `failed to report cycle end (status = ${res.status}, playId = ${payload.playId})`,
+            );
+        }
     }
 
     async reportPlayEnded(payload: PlayEndedRequest) {

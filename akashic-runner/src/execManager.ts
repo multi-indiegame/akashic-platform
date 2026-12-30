@@ -3,6 +3,7 @@ import type {
     StopPlayResponse,
 } from "@multi-indiegame/runner-ipc-schema";
 import type { ControlClient } from "./controlClient";
+import type { PersistentResumeOptions } from "./persistentResume";
 import { PlayWorker } from "./playWorker";
 
 export interface ExecManagerParameterObject {
@@ -11,6 +12,12 @@ export interface ExecManagerParameterObject {
     serverToken: string;
     stallTimeoutMs: number;
     maxHeapMb: number;
+    /**
+     * 常時起動型のプレイのメモリ上限。長く動くほど状態が増えるゲームがあるため、
+     * 通常のプレイとは別に決める
+     */
+    persistentMaxHeapMb: number;
+    resumeOptions: PersistentResumeOptions;
     onChange?: (playIds: number[]) => void;
 }
 
@@ -33,7 +40,10 @@ export class ExecManager {
             serverUrl: this._param.serverUrl,
             serverToken: this._param.serverToken,
             stallTimeoutMs: this._param.stallTimeoutMs,
-            maxHeapMb: this._param.maxHeapMb,
+            maxHeapMb: req.persistent
+                ? this._param.persistentMaxHeapMb
+                : this._param.maxHeapMb,
+            resumeOptions: this._param.resumeOptions,
         });
         this._set(req.playId, worker);
         try {
@@ -45,6 +55,10 @@ export class ExecManager {
             }
             throw err;
         }
+    }
+
+    has(playId: number) {
+        return this._workers.has(playId);
     }
 
     async stop(playId: number) {

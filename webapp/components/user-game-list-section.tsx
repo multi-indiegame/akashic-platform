@@ -23,14 +23,17 @@ export function UserGameListSection({
 }: {
     userId: string;
     title?: string;
-    renderActions?: (game: GameInfo, isTable: boolean) => ReactNode;
+    /** reload は一覧を読み直す。ゲームの状態を変える操作のあとに呼ぶ */
+    renderActions?: (
+        game: GameInfo,
+        isTable: boolean,
+        reload: () => Promise<void>,
+    ) => ReactNode;
 }) {
     const [keyword, setKeyword] = useState("");
     const [debouncedKeyword] = useDebounce(keyword, 500);
-    const { isLoading, list, page, setPage, isEmpty, isEnd } = useGameList(
-        debouncedKeyword,
-        userId,
-    );
+    const { isLoading, list, page, setPage, isEmpty, isEnd, reload } =
+        useGameList(debouncedKeyword, userId);
 
     function handleSearch(event: ChangeEvent<HTMLInputElement>) {
         setKeyword(event.target.value);
@@ -83,7 +86,11 @@ export function UserGameListSection({
                             isEmpty={!!isEmpty}
                             isEnd={!!isEnd}
                             onLoadMore={handleClickMore}
-                            renderActions={renderActions}
+                            renderActions={
+                                renderActions &&
+                                ((game, isTable) =>
+                                    renderActions(game, isTable, reload))
+                            }
                         />
                     </Stack>
                 </CardContent>

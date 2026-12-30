@@ -10,6 +10,7 @@ import { SignInAlert } from "./sign-in-alert";
 import { UserGameListSection } from "./user-game-list-section";
 import { GameActions } from "./game-list-table";
 import { PlayCreateDialog } from "./play-create-dialog";
+import { PersistentGameActions } from "./persistent-game-actions";
 
 export function GameEditor() {
     const theme = useTheme();
@@ -45,7 +46,11 @@ export function GameEditor() {
             <UserGameListSection
                 userId={user.id}
                 title="投稿したゲーム"
-                renderActions={(game: GameInfo, isTable: boolean) => (
+                renderActions={(
+                    game: GameInfo,
+                    isTable: boolean,
+                    reload: () => Promise<void>,
+                ) => (
                     <GameActions isTable={isTable}>
                         <Button
                             startIcon={<InfoOutlined />}
@@ -59,17 +64,26 @@ export function GameEditor() {
                         >
                             詳細
                         </Button>
-                        <Button
-                            startIcon={<Add />}
-                            variant="outlined"
-                            onClick={() => handleOpenDialog(game)}
-                            sx={{
-                                borderColor: theme.palette.primary.light,
-                                color: theme.palette.primary.light,
-                            }}
-                        >
-                            部屋を作る
-                        </Button>
+                        {game.persistent && (
+                            <PersistentGameActions
+                                game={game}
+                                manageable
+                                onChanged={reload}
+                            />
+                        )}
+                        {!game.persistent && (
+                            <Button
+                                startIcon={<Add />}
+                                variant="outlined"
+                                onClick={() => handleOpenDialog(game)}
+                                sx={{
+                                    borderColor: theme.palette.primary.light,
+                                    color: theme.palette.primary.light,
+                                }}
+                            >
+                                部屋を作る
+                            </Button>
+                        )}
                         {game.hasScoreboard && (
                             <Button
                                 startIcon={<Settings />}

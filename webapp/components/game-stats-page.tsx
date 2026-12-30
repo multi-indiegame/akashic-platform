@@ -19,6 +19,7 @@ export function GameStatsPageView() {
     const { id } = useParams<{ id: string }>();
     const [period, setPeriod] = useState<StatsPeriod>("all");
     const [month, setMonth] = useState<string>();
+    const [cycle, setCycle] = useState<number>();
     const [notice, setNotice] = useState<ShareResult | null>(null);
     const [user] = useAuth();
     const {
@@ -26,7 +27,7 @@ export function GameStatsPageView() {
         gameInfo,
         error: gameError,
     } = useGame(id);
-    const { isLoading, stats, error } = useGameStats(id, period, month);
+    const { isLoading, stats, error } = useGameStats(id, period, month, cycle);
 
     if (isGameLoading || isLoading) {
         return (
@@ -79,13 +80,18 @@ export function GameStatsPageView() {
                             stats={stats}
                             period={period}
                             month={month}
+                            cycle={cycle}
                             onPeriodChange={(next) => {
                                 setPeriod(next);
                                 if (next === "month" && !month) {
                                     setMonth(stats.months[0]);
                                 }
+                                if (next === "cycle" && cycle == null) {
+                                    setCycle(stats.cycles[0]?.number);
+                                }
                             }}
                             onMonthChange={setMonth}
+                            onCycleChange={setCycle}
                         />
                     )
                 )}

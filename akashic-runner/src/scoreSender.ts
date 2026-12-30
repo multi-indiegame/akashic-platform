@@ -17,6 +17,18 @@ const RETRY_INTERVAL_MS = 200;
 const CLOSE_DEADLINE_MS = 10000;
 const CLOSE_RETRY_INTERVAL_MS = 1000;
 
+export interface ScoreSenderParameterObject {
+    baseUrl: string;
+    token: string;
+    playId: number;
+    /** 送り先。akashic-server の `/internal` からの相対パス */
+    path: string;
+    /** ログに出す、送る記録の呼び名 */
+    name: string;
+    /** server がすでに持っている記録。これに差分を重ねて送る */
+    records?: ScoreboardRecords;
+}
+
 /**
  * コンテンツが申告した記録を akashic-server へ送出する。
  *
@@ -27,6 +39,8 @@ export class ScoreSender {
     _baseUrl: string;
     _token: string;
     _playId: number;
+    _path: string;
+    _name: string;
     _records: ScoreboardRecords = {};
     _dirty = false;
     _timer?: NodeJS.Timeout;
@@ -37,10 +51,24 @@ export class ScoreSender {
     _deadline?: number;
     _givenUp = false;
 
-    constructor(baseUrl: string, token: string, playId: number) {
-        this._baseUrl = baseUrl;
-        this._token = token;
-        this._playId = playId;
+    constructor(param: ScoreSenderParameterObject) {
+        this._baseUrl = param.baseUrl;
+        this._token = param.token;
+        this._playId = param.playId;
+        this._path = param.path;
+        this._name = param.name;
+        const records = param.records;
+        if (records?.play) {
+            this.updatePlay(records.play);
+        }
+        for (const [playerId, patch] of Object.entries(
+            records?.players ?? {},
+        )) {
+            this.updatePlayer(playerId, patch);
+        }
+        // WHY: 渡された記録は server がすでに持っている。送り直さない
+        this._dirty = false;
+        this._clearTimer();
     }
 
     updatePlay(patch: ScoreboardPatch) {
@@ -65,7 +93,7 @@ export class ScoreSender {
             .then(() => this._send())
             .catch((err) => {
                 warnTransport(
-                    "scoreboard の送信処理で例外が発生しました",
+                    `${this._name} の送信処理で例外が発生しました`,
                     { playId: this._playId },
                     err,
                 );
@@ -92,7 +120,7 @@ export class ScoreSender {
             await this.flush();
         }
         if (this._dirty && !this._givenUp) {
-            warnTransport("最後の scoreboard を送り切れませんでした", {
+            warnTransport(`最後の ${this._name} を送り切れませんでした`, {
                 playId: this._playId,
             });
         }
@@ -140,7 +168,7 @@ export class ScoreSender {
             seq,
             records: this._records,
         });
-        const url = `${this._baseUrl}/internal/scoreboard`;
+        const url = `${this._baseUrl}/internal${this._path}`;
         let lastError: unknown;
         for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             // WHY: 1 回の送信の中でも試し直すので、停止の期限は試すたびに確かめる
@@ -170,7 +198,7 @@ export class ScoreSender {
                     // 認証誤りや play 消滅など、再送しても回復しないもの
                     this._givenUp = true;
                     warnTransport(
-                        "scoreboard が受け付けられませんでした。以降の送信を打ち切ります",
+                        `${this._name} が受け付けられませんでした。以降の送信を打ち切ります`,
                         { playId: this._playId, status: res.status },
                     );
                     return;
@@ -190,7 +218,7 @@ export class ScoreSender {
         // WHY: 一度も試さずに期限を迎えたときは、close() が送り切れなかった旨を残す
         if (lastError !== undefined) {
             warnTransport(
-                "scoreboard の送信に失敗しました",
+                `${this._name} の送信に失敗しました`,
                 { playId: this._playId },
                 lastError,
             );

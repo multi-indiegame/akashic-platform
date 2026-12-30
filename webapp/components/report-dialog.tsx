@@ -46,6 +46,9 @@ function buildFormData(
     } else if (target.kind === "scoreSubject") {
         fd.set("gameId", `${target.gameId}`);
         fd.set("subject", target.subject);
+        if (target.source) {
+            fd.set("source", target.source);
+        }
     } else {
         fd.set("userId", target.userId);
     }

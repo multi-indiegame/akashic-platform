@@ -19,6 +19,9 @@ import { AMFlowServerManager } from "./AMFlowServerManager";
         memoryRetentionMs: parseInt(
             process.env.CHUNK_MEMORY_RETENTION_MS ?? "15000",
         ),
+        persistentPruneRetentionMs: parseInt(
+            process.env.PERSISTENT_PRUNE_RETENTION_MS ?? "60000",
+        ),
     });
     const playManager = new PlayManager({ amfManager });
 
@@ -32,6 +35,7 @@ import { AMFlowServerManager } from "./AMFlowServerManager";
         playManager,
         allowOrigins,
         adminApiToken: process.env.STORAGE_ADMIN_TOKEN ?? "",
+        adminBodyLimit: process.env.ADMIN_BODY_LIMIT ?? "64mb",
     });
     new SocketServer({
         basePath,

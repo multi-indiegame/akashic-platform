@@ -133,6 +133,11 @@ export function PlayForm({
                                 "ゲスト状態で作成できる部屋数の上限に達しました。",
                             );
                             break;
+                        case "PersistentGame":
+                            setError(
+                                "このゲームは部屋を作らずに遊ぶゲームです。ゲームのページから参加してください。",
+                            );
+                            break;
                         case "InternalError":
                         default:
                             setError(

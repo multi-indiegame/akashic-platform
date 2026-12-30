@@ -1,5 +1,9 @@
 import type { Environment } from "@akashic/game-configuration";
-import { supportedAkashicModes, supportedAkashicVersions } from "../types";
+import {
+    persistentAkashicMode,
+    supportedAkashicModes,
+    supportedAkashicVersions,
+} from "../types";
 
 type ModeKey = "nicolive" | "niconico";
 
@@ -24,6 +28,11 @@ export type GameJsonEnvironmentError =
           modeKey: ModeKey;
           actual: string;
           notArray: boolean;
+      }
+    | {
+          reason: "MixedPersistentMode";
+          modeKey: ModeKey;
+          actual: string;
       };
 
 export type GameJsonEnvironmentWarning =
@@ -160,6 +169,19 @@ export function getGameJsonEnvironment(gameJson: unknown) {
 }
 
 /**
+ * checkGameJsonEnvironment を通った game.json が、常時起動型のゲームのものか返す
+ */
+export function isPersistentGameJson(gameJson: unknown) {
+    const environment = getGameJsonEnvironment(gameJson);
+    const modeKey: ModeKey =
+        environment?.nicolive != null ? "nicolive" : "niconico";
+    const modes: unknown = (
+        environment?.[modeKey] as Record<string, unknown> | undefined
+    )?.supportedModes;
+    return Array.isArray(modes) && modes.includes(persistentAkashicMode);
+}
+
+/**
  * game.json の environment が本サイトで実行可能か検証する。
  * サーバーでの投稿可否判定と、ファイル選択時のクライアント側事前チェックで共用する。
  */
@@ -232,6 +254,19 @@ export function checkGameJsonEnvironment(
             // エラー文で同じ内容を案内するため重複させない
             warnings: ignoredNiconicoModes ? [] : warnings,
         };
+    }
+    if (Array.isArray(modes) && modes.includes(persistentAkashicMode)) {
+        if (modes.some((mode) => mode !== persistentAkashicMode)) {
+            return {
+                error: {
+                    reason: "MixedPersistentMode",
+                    modeKey,
+                    actual: formatValue(modes),
+                },
+                warnings,
+            };
+        }
+        return { warnings };
     }
     if (
         !Array.isArray(modes) ||
@@ -312,7 +347,14 @@ export function describeGameJsonEnvironmentError(
             }
             return (
                 `game.json の environment.${error.modeKey}.supportedModes ${error.actual} に対応するモードが含まれていません。` +
-                `マルチプレイ用の ${supportedModesText} を含めてください。`
+                `マルチプレイ用の ${supportedModesText} を含めてください。` +
+                `常時起動型のゲームの場合は ["${persistentAkashicMode}"] とだけ指定してください。`
+            );
+        case "MixedPersistentMode":
+            return (
+                `game.json の environment.${error.modeKey}.supportedModes ${error.actual} で、"${persistentAkashicMode}" とほかのモードが並んでいます。` +
+                `常時起動型のゲームの場合は ["${persistentAkashicMode}"] とだけ、` +
+                `通常のマルチプレイのゲームの場合は ${supportedModesText} を指定してください。`
             );
     }
 }

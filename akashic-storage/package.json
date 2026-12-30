@@ -17,7 +17,8 @@
   "scripts": {
     "clean": "rimraf ./dist",
     "build": "tsc",
-    "run": "node --env-file-if-exists=.env dist/index.js"
+    "run": "node --env-file-if-exists=.env dist/index.js",
+    "cleanup-keys": "node --env-file-if-exists=.env dist/scripts/cleanupKeys.js"
   },
   "license": "MIT",
   "author": "multi-indiegame",

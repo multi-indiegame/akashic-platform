@@ -22,19 +22,182 @@ import {
     ExpandLess,
     ExpandMore,
 } from "@mui/icons-material";
-import { ContentLogEntry, ContentLogInfo } from "@/lib/types";
+import {
+    ContentLogEntry,
+    ContentLogInfo,
+    ContentLogSegmentInfo,
+} from "@/lib/types";
 import { useAuth } from "@/lib/client/useAuth";
 import { useGame } from "@/lib/client/useGame";
 import { useContentLogList } from "@/lib/client/useContentLogList";
 import { useClientLogList } from "@/lib/client/useClientLogList";
+import { PersistentPlayPanel } from "@/components/persistent-play-panel";
+
+function contentLogUrl(contentId: number, playId: number, segmentId?: number) {
+    const base = `/api/content/${contentId}/play/${playId}/logs`;
+    return segmentId != null ? `${base}?segment=${segmentId}` : base;
+}
+
+function formatDateTime(date: Date | null) {
+    return date ? new Date(date).toLocaleString("ja-JP") : "-";
+}
+
+const SEGMENTS_INITIAL_COUNT = 5;
+
+function LogSegmentList({
+    contentId,
+    playId,
+    playStatus,
+    segments,
+}: {
+    contentId: number;
+    playId: number;
+    playStatus: ContentLogInfo["status"];
+    segments: ContentLogSegmentInfo[];
+}) {
+    const theme = useTheme();
+    const [showAll, setShowAll] = useState(false);
+    const shown = showAll
+        ? segments
+        : segments.slice(0, SEGMENTS_INITIAL_COUNT);
+
+    if (segments.length === 0) {
+        return (
+            <Typography variant="body2" color="textSecondary">
+                まだログがありません。
+            </Typography>
+        );
+    }
+
+    return (
+        <Stack spacing={1}>
+            {shown.map((segment, i) => {
+                // WHY: サーバーが落ちると、書いていた区切りは閉じられずに残る。
+                // 書いている途中なのは、動いている部屋のいちばん新しい区切りだけ
+                const recording =
+                    segment.endedAt == null &&
+                    playStatus === "ACTIVE" &&
+                    i === 0;
+                return (
+                    <Stack
+                        key={segment.id}
+                        spacing={1}
+                        sx={{
+                            p: 1.5,
+                            borderRadius: 1,
+                            border: `1px solid ${theme.palette.divider}`,
+                        }}
+                    >
+                        <Stack
+                            direction="row"
+                            spacing={1}
+                            sx={{ alignItems: "center", flexWrap: "wrap" }}
+                        >
+                            <Typography variant="body2">
+                                {formatDateTime(segment.startedAt)} 〜{" "}
+                                {segment.endedAt
+                                    ? formatDateTime(segment.endedAt)
+                                    : recording
+                                      ? "記録中"
+                                      : "-"}
+                            </Typography>
+                            {segment.crashed && (
+                                <Chip
+                                    label="エラーで停止"
+                                    color="error"
+                                    size="small"
+                                />
+                            )}
+                            {!segment.crashed && segment.errorLogged && (
+                                <Chip
+                                    label="エラーあり"
+                                    color="warning"
+                                    size="small"
+                                />
+                            )}
+                        </Stack>
+                        {segment.deletedAt != null ? (
+                            <Typography variant="body2" color="textSecondary">
+                                保存期間が過ぎたため、このログは削除されました
+                            </Typography>
+                        ) : segment.uploadedAt != null ? (
+                            <Stack
+                                direction="row"
+                                spacing={1}
+                                sx={{
+                                    alignItems: "flex-start",
+                                    flexWrap: "wrap",
+                                }}
+                            >
+                                <Button
+                                    variant="outlined"
+                                    size="small"
+                                    href={contentLogUrl(
+                                        contentId,
+                                        playId,
+                                        segment.id,
+                                    )}
+                                    download={`content_log_play${playId}_${segment.id}.txt`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    sx={{
+                                        borderColor:
+                                            theme.palette.primary.light,
+                                        color: theme.palette.primary.light,
+                                    }}
+                                    startIcon={<Download fontSize="small" />}
+                                >
+                                    ダウンロード
+                                </Button>
+                                {(segment.crashed || segment.errorLogged) && (
+                                    <PlayErrorDetails
+                                        contentId={contentId}
+                                        playId={playId}
+                                        segmentId={segment.id}
+                                        logDeletedAt={null}
+                                    />
+                                )}
+                            </Stack>
+                        ) : (
+                            <Typography variant="body2" color="textSecondary">
+                                {recording
+                                    ? "この区切りが終わると読めるようになります"
+                                    : segment.endedAt == null
+                                      ? "サーバーが止まったため、この区切りのログは保存できませんでした"
+                                      : "この区切りのログは保存できませんでした"}
+                            </Typography>
+                        )}
+                    </Stack>
+                );
+            })}
+            {segments.length > SEGMENTS_INITIAL_COUNT && (
+                <Button
+                    startIcon={showAll ? <ExpandLess /> : <ExpandMore />}
+                    size="small"
+                    onClick={() => setShowAll((prev) => !prev)}
+                    sx={{
+                        alignSelf: "flex-start",
+                        color: theme.palette.primary.light,
+                    }}
+                >
+                    {showAll
+                        ? "新しい区切りだけ表示"
+                        : `すべての区切りを表示 (${segments.length} 件)`}
+                </Button>
+            )}
+        </Stack>
+    );
+}
 
 function PlayErrorDetails({
     contentId,
     playId,
+    segmentId,
     logDeletedAt,
 }: {
     contentId: number;
     playId: number;
+    segmentId?: number;
     logDeletedAt: Date | null;
 }) {
     const theme = useTheme();
@@ -54,7 +217,7 @@ function PlayErrorDetails({
             // 優先度低いためそのままにしている。治すならいつか治す。
             try {
                 const res = await fetch(
-                    `/api/content/${contentId}/play/${playId}/logs?filter=error&format=json`,
+                    `${contentLogUrl(contentId, playId, segmentId)}${segmentId != null ? "&" : "?"}filter=error&format=json`,
                 );
                 if (res.status === 404) {
                     setEntries([]);
@@ -370,7 +533,12 @@ function ClientLogDetails({
 
 function ContentLogCard({ info }: { info: ContentLogInfo }) {
     const theme = useTheme();
-    const hasError = info.crashed || info.errorLogged;
+    const segments = info.segments;
+    const crashed = segments ? segments.some((s) => s.crashed) : info.crashed;
+    const errorLogged = segments
+        ? segments.some((s) => s.errorLogged)
+        : info.errorLogged;
+    const hasError = crashed || errorLogged;
 
     return (
         <Box
@@ -398,10 +566,20 @@ function ContentLogCard({ info }: { info: ContentLogInfo }) {
                     >
                         {info.name}
                     </Typography>
-                    {info.crashed && (
-                        <Chip label="強制終了" color="error" size="small" />
+                    {segments && info.status === "ACTIVE" && (
+                        <Chip label="動作中" color="success" size="small" />
                     )}
-                    {!info.crashed && info.errorLogged && (
+                    {segments && info.status === "PAUSED" && (
+                        <Chip label="停止中" color="warning" size="small" />
+                    )}
+                    {crashed && (
+                        <Chip
+                            label={segments ? "エラーで停止" : "強制終了"}
+                            color="error"
+                            size="small"
+                        />
+                    )}
+                    {!crashed && errorLogged && (
                         <Chip label="エラーあり" color="warning" size="small" />
                     )}
                     {!hasError && (
@@ -451,7 +629,7 @@ function ContentLogCard({ info }: { info: ContentLogInfo }) {
                     </Typography>
                 </Stack>
 
-                {hasError && (
+                {hasError && !segments && (
                     <PlayErrorDetails
                         contentId={info.contentId}
                         playId={info.playId}
@@ -466,7 +644,14 @@ function ContentLogCard({ info }: { info: ContentLogInfo }) {
                     />
                 )}
 
-                {info.logDeletedAt != null ? (
+                {segments ? (
+                    <LogSegmentList
+                        contentId={info.contentId}
+                        playId={info.playId}
+                        playStatus={info.status}
+                        segments={segments}
+                    />
+                ) : info.logDeletedAt != null ? (
                     <Typography variant="body2" color="textSecondary">
                         保存期間が過ぎたため、プレイヤーから報告されたログは削除されました
                     </Typography>
@@ -583,9 +768,18 @@ export default function ContentLogs() {
                 </Typography>
                 <Box sx={{ flex: 1 }} />
             </Stack>
+            {gameInfo.persistent && (
+                <Box sx={{ my: 2 }}>
+                    <PersistentPlayPanel
+                        gameId={gameInfo.id}
+                        gameTitle={gameInfo.title}
+                    />
+                </Box>
+            )}
             <Typography variant="body2" color="textSecondary" sx={{ my: 1 }}>
-                終了した部屋のログのみ表示されます。
-                (反映には若干時間がかかります)
+                {gameInfo.persistent
+                    ? "部屋のログは、一定の期間ごとと、部屋が止まったときに区切って保存します。区切りが終わったログから読めます。(反映には若干時間がかかります)"
+                    : "終了した部屋のログのみ表示されます。(反映には若干時間がかかります)"}
             </Typography>
             {isContentLogsLoading ? (
                 <Stack spacing={2}>
@@ -603,7 +797,7 @@ export default function ContentLogs() {
             ) : (
                 <Stack spacing={2}>
                     {list.flat().map((info) => (
-                        <ContentLogCard key={info.contentId} info={info} />
+                        <ContentLogCard key={info.playId} info={info} />
                     ))}
 
                     {!isEnd && (

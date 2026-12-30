@@ -61,6 +61,7 @@ import { CopyLinkBox, CopyStatusSnackbar } from "@/components/copy-link-box";
 import { PlayCreateDialog } from "@/components/play-create-dialog";
 import { UserFeedbackList } from "@/components/user-feedback-list";
 import { UserGameListSection } from "@/components/user-game-list-section";
+import { PersistentGameActions } from "@/components/persistent-game-actions";
 import { GameActions } from "@/components/game-list-table";
 import { MyScoreboardSettings } from "@/components/my-scoreboard-settings";
 import { TitleBadges } from "@/components/title-badges";
@@ -673,7 +674,11 @@ export default function UserPage() {
                 <UserGameListSection
                     userId={id}
                     title="投稿したゲーム"
-                    renderActions={(game: GameInfo, isTable: boolean) => (
+                    renderActions={(
+                        game: GameInfo,
+                        isTable: boolean,
+                        reload: () => Promise<void>,
+                    ) => (
                         <GameActions isTable={isTable}>
                             <Button
                                 startIcon={<InfoOutlined />}
@@ -687,17 +692,27 @@ export default function UserPage() {
                             >
                                 詳細
                             </Button>
-                            <Button
-                                startIcon={<Add />}
-                                variant="outlined"
-                                onClick={() => handleOpenDialog(game)}
-                                sx={{
-                                    borderColor: theme.palette.primary.light,
-                                    color: theme.palette.primary.light,
-                                }}
-                            >
-                                部屋を作る
-                            </Button>
+                            {game.persistent && (
+                                <PersistentGameActions
+                                    game={game}
+                                    manageable={isOwner}
+                                    onChanged={reload}
+                                />
+                            )}
+                            {!game.persistent && (
+                                <Button
+                                    startIcon={<Add />}
+                                    variant="outlined"
+                                    onClick={() => handleOpenDialog(game)}
+                                    sx={{
+                                        borderColor:
+                                            theme.palette.primary.light,
+                                        color: theme.palette.primary.light,
+                                    }}
+                                >
+                                    部屋を作る
+                                </Button>
+                            )}
                             {isOwner && game.hasScoreboard && (
                                 <Button
                                     startIcon={<Settings />}

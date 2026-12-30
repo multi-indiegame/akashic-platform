@@ -16,8 +16,11 @@ import {
 import { isShownOnStats } from "../share/score-value-type";
 import {
     ArchivedAggregate,
+    ScoreArchive,
+    fetchCycleArchive,
     fetchMonthlyArchive,
     listArchivedMonths,
+    listCycles,
 } from "./scoreboard-archive";
 import { encodeSubjectToken } from "./score-subject";
 
@@ -51,9 +54,13 @@ export async function fetchGameStats(
     gameId: number,
     period: StatsPeriod,
     month?: string,
+    cycle?: number,
 ): Promise<GameStats> {
     if (period === "month") {
-        return await fromArchive(gameId, month);
+        return await fromMonth(gameId, month);
+    }
+    if (period === "cycle") {
+        return await fromCycle(gameId, cycle);
     }
     const format = await fetchFormat(gameId);
     const keys = await listKeys(gameId, period);
@@ -83,6 +90,7 @@ export async function fetchGameStats(
         gameId,
         period,
         months: await listArchivedMonths(gameId),
+        cycles: await listCycles(gameId),
         playRankingChartHidden: !!format.playRanking.chartHidden,
         playRanking: format.playRanking.hidden
             ? []
@@ -679,33 +687,78 @@ export type { ScoreboardFormatDefinition };
 
 /**
  * 閉じた月は、凍結した集計から組み立てる。
+ */
+async function fromMonth(
+    gameId: number,
+    month: string | undefined,
+): Promise<GameStats> {
+    const [months, cycles] = await Promise.all([
+        listArchivedMonths(gameId),
+        listCycles(gameId),
+    ]);
+    const base = { gameId, period: "month" as const, month, months, cycles };
+    const archive = month ? await fetchMonthlyArchive(gameId, month) : null;
+    if (!archive) {
+        return { ...base, ...emptyStats() };
+    }
+    return {
+        ...base,
+        formatVersion: archive.formatVersion,
+        ...(await fromArchive(archive, { playRanking: true })),
+    };
+}
+
+/**
+ * 終えたサイクルは、そのサイクルの記録だけを集計した結果から組み立てる。
+ *
+ * WHY: 1 サイクルは 1 プレイなので、遊んだ回数のランキングは出さない
+ */
+async function fromCycle(
+    gameId: number,
+    cycle: number | undefined,
+): Promise<GameStats> {
+    const [months, cycles] = await Promise.all([
+        listArchivedMonths(gameId),
+        listCycles(gameId),
+    ]);
+    const base = { gameId, period: "cycle" as const, cycle, months, cycles };
+    const archive =
+        cycle != null ? await fetchCycleArchive(gameId, cycle) : null;
+    if (!archive) {
+        return { ...base, ...emptyStats() };
+    }
+    return {
+        ...base,
+        formatVersion: archive.formatVersion,
+        ...(await fromArchive(archive, { playRanking: false })),
+    };
+}
+
+function emptyStats() {
+    return {
+        playRankingChartHidden: false,
+        playRanking: [],
+        sections: [],
+        playRecords: [],
+    };
+}
+
+/**
+ * 凍結した集計から、統計の中身を組み立てる。
  *
  * WHY: **引き方は歴代・直近と同じ関数を通す。** データの出どころが変わっても、
  * 投稿者の設定の当たり方は変えない。違うのは「当時のフォーマット」で固定される
  * ことだけ。
  */
 async function fromArchive(
-    gameId: number,
-    month: string | undefined,
-): Promise<GameStats> {
-    const months = await listArchivedMonths(gameId);
-    const empty: GameStats = {
-        gameId,
-        period: "month",
-        month,
-        months,
-        playRankingChartHidden: false,
-        playRanking: [],
-        sections: [],
-        playRecords: [],
-    };
-    if (!month) {
-        return empty;
-    }
-    const archive = await fetchMonthlyArchive(gameId, month);
-    if (!archive) {
-        return empty;
-    }
+    archive: ScoreArchive,
+    options: { playRanking: boolean },
+): Promise<
+    Pick<
+        GameStats,
+        "playRankingChartHidden" | "playRanking" | "sections" | "playRecords"
+    >
+> {
     const builtAt = new Date(archive.builtAt);
     const sections: ScoreSection[] = [];
     for (const archived of archive.keys) {
@@ -735,21 +788,22 @@ async function fromArchive(
             sections.push(await withNames(section, builtAt));
         }
     }
-    const playRanking = archive.format.playRanking.hidden
-        ? []
-        : await resolveNames(
-              withTieRanks(
-                  [...archive.playCounts]
-                      .sort((a, b) => b.count - a.count)
-                      .slice(0, RANKING_LIMIT)
-                      .map((row, index) => ({
-                          rank: index + 1,
-                          name: row.subjectKey,
-                          value: row.count,
-                      })),
-              ),
-              builtAt,
-          );
+    const playRanking =
+        !options.playRanking || archive.format.playRanking.hidden
+            ? []
+            : await resolveNames(
+                  withTieRanks(
+                      [...archive.playCounts]
+                          .sort((a, b) => b.count - a.count)
+                          .slice(0, RANKING_LIMIT)
+                          .map((row, index) => ({
+                              rank: index + 1,
+                              name: row.subjectKey,
+                              value: row.count,
+                          })),
+                  ),
+                  builtAt,
+              );
     const playRecords: ScoreTotal[] = [];
     for (const total of archive.playTotals ?? []) {
         const setting = playFieldSetting(archive.format, total.key);
@@ -766,12 +820,7 @@ async function fromArchive(
         }
     }
     return {
-        gameId,
-        period: "month",
-        month,
-        months,
         playRankingChartHidden: !!archive.format.playRanking.chartHidden,
-        formatVersion: archive.formatVersion,
         playRanking,
         sections,
         playRecords,

@@ -46,6 +46,7 @@ import { useLocalMutes } from "@/lib/client/useLocalMutes";
 import { usePlayList } from "@/lib/client/usePlayList";
 import { UserInline } from "./user-inline";
 import { SignInDialog } from "./sign-in-dialog";
+import { PersistentTag } from "./persistent-tag";
 
 function Loading() {
     return (
@@ -108,7 +109,8 @@ function PlayGrid({ list }: { list: PlayInfo[] }) {
                             <Typography variant="h6" component="h2">
                                 {info.playName}
                             </Typography>
-                            {(info.isLimited ||
+                            {(info.persistent ||
+                                info.isLimited ||
                                 info.requireSignIn ||
                                 !info.chatEnabled) && (
                                 <Stack
@@ -122,6 +124,7 @@ function PlayGrid({ list }: { list: PlayInfo[] }) {
                                         rowGap: 0.5,
                                     }}
                                 >
+                                    {info.persistent && <PersistentTag />}
                                     {info.isLimited && (
                                         <Tooltip
                                             arrow

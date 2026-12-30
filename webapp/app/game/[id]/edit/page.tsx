@@ -53,6 +53,7 @@ export default function GameEdit() {
             streaming={gameInfo.streaming}
             externalLaunch={gameInfo.externalLaunch}
             externals={gameInfo.externals}
+            persistent={gameInfo.persistent}
         />
     );
 }

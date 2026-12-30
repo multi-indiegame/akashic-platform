@@ -13,6 +13,26 @@ export const ValkeyKey = {
     StartPoint: "amf:startpoint",
 } as const satisfies Record<KeyNameType, KeyType>;
 
+/**
+ * 常時起動型のプレイのキー。通常のプレイの `amf:` とは接頭辞を分け、
+ * 通常のプレイの消し残りを `amf:*` の SCAN でまとめて消せるようにする。
+ * 1 プレイのキーはすべて同じハッシュタグ `{playId}` に置き、本体と状態を
+ * アトミックなまとめ書きで更新する
+ */
+export const PersistentValkeyKey = {
+    /** playToken をフィールド、権限の種類を値に持つハッシュ */
+    Tokens: "amfp:tokens",
+    TickChunk: "amfp:ticks",
+    StartPoint: "amfp:startpoint",
+    /** StartPoint の番号をフィールド、フレームと時刻を値に持つハッシュ */
+    StartPointIndex: "amfp:spindex",
+    /** 再開に要る状態を持つハッシュ */
+    State: "amfp:state",
+} as const;
+
+export const PERSISTENT_KEY_PREFIX = "amfp:";
+export const NORMAL_KEY_PREFIX = "amf:";
+
 export const genKey = (type: string, ...params: (string | number)[]) =>
     `${type}:${params
         .map((v) => {

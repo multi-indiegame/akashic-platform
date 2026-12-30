@@ -15,6 +15,7 @@ import {
     checkGameJsonEnvironment,
     formatValue,
     getGameJsonEnvironment,
+    isPersistentGameJson,
 } from "../share/game-json";
 import {
     ALWAYS_OPTIONAL_EXTERNALS,
@@ -155,6 +156,14 @@ export async function validateGameZip(
 export async function listGameZipExternals(gameZip: JSZip) {
     const gameJson = JSON.parse(await gameZip.file("game.json")!.async("text"));
     return listContentExternals(gameJson);
+}
+
+/**
+ * validateGameZip を通った後に呼ぶこと
+ */
+export async function isPersistentGameZip(gameZip: JSZip) {
+    const gameJson = JSON.parse(await gameZip.file("game.json")!.async("text"));
+    return isPersistentGameJson(gameJson);
 }
 
 /**

@@ -38,6 +38,7 @@ export async function GET(): Promise<NextResponse<FavoriteListResponse>> {
                         description: true,
                         credit: true,
                         streaming: true,
+                        persistent: true,
                         playCount: true,
                         publisher: {
                             select: {
@@ -83,6 +84,7 @@ export async function GET(): Promise<NextResponse<FavoriteListResponse>> {
                     contentId: game.versions[0].id,
                     isFavorited: true,
                     hasScoreboard: hasScoreboard(game.versions[0]),
+                    persistent: game.persistent,
                     createdAt: game.createdAt,
                     updatedAt: game.versions[0].updatedAt,
                 })),

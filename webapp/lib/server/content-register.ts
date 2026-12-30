@@ -5,6 +5,7 @@ import {
     ContentErrorResponse,
     ContentResponse,
     GAME_FILE_MAX_BYTES,
+    PersistentStartSetting,
     ICON_FILE_MAX_BYTES,
 } from "../types";
 import {
@@ -18,12 +19,19 @@ import {
     validateGameZip,
     deleteContentDir,
     listGameZipExternals,
+    isPersistentGameZip,
     throwIfInvalidContentDir,
 } from "./content-utils";
 import { isWriteBlocked } from "./drain-state";
 import { getSignedInUser } from "./auth";
+import { requestPersistentPlay } from "./persistent-play-request";
 
-interface NewGameForm extends GameForm {
+interface NewGameRequest extends GameForm {
+    /** 常時起動型のゲームを、投稿に続けて動かすときに渡す */
+    persistentStart?: PersistentStartSetting;
+}
+
+interface NewGameForm extends NewGameRequest {
     publisherId: string;
 }
 
@@ -62,8 +70,9 @@ async function createGameRecord(
     contentId: number,
     iconPath: string,
     externals: string[],
+    persistent: boolean,
 ) {
-    await prisma.game.create({
+    const { id } = await prisma.game.create({
         data: {
             publisherId: param.publisherId,
             title: param.title,
@@ -71,6 +80,7 @@ async function createGameRecord(
             credit: param.credit,
             streaming: param.streaming,
             externalLaunch: param.externalLaunch === true,
+            persistent,
             versions: {
                 create: toContentCreateData(
                     contentId,
@@ -80,11 +90,33 @@ async function createGameRecord(
                 ),
             },
         },
+        select: { id: true },
     });
+    return id;
+}
+
+/**
+ * WHY: 投稿は済んでいるので、動かせなくても投稿の失敗にはしない。
+ * 投稿者はゲームのページの「部屋の管理」から始め直せる
+ */
+async function startPersistentPlay(
+    gameId: number,
+    setting: PersistentStartSetting,
+) {
+    const res = await requestPersistentPlay("/persistent/start", {
+        gameId,
+        playName:
+            typeof setting.playName === "string"
+                ? setting.playName.trim() || undefined
+                : undefined,
+        requireSignIn: setting.requireSignIn === true,
+        chatEnabled: setting.chatEnabled === true,
+    });
+    return res.ok ? "started" : "failed";
 }
 
 export async function registerContent(
-    form: GameForm,
+    form: NewGameRequest,
 ): Promise<ContentResponse> {
     if (isWriteBlocked()) {
         return {
@@ -113,21 +145,36 @@ export async function registerContent(
             return validationErrGameZip;
         }
         const externals = await listGameZipExternals(gameZip);
+        const persistent = await isPersistentGameZip(gameZip);
         const iconPath = toIconPath(param.iconFile);
         const contentId = await allocateContentId();
         await throwIfInvalidContentDir(contentId);
+        let gameId: number;
         try {
             await deployGameZip(contentId, gameZip);
             await deployIconFile(contentId, iconPath, param.iconFile);
-            await createGameRecord(param, contentId, iconPath, externals);
-            return {
-                ok: true,
+            gameId = await createGameRecord(
+                param,
                 contentId,
-            };
+                iconPath,
+                externals,
+                persistent,
+            );
         } catch (err) {
             await deleteContentDir(contentId);
             throw err;
         }
+        if (!persistent || typeof param.persistentStart !== "object") {
+            return { ok: true, contentId };
+        }
+        return {
+            ok: true,
+            contentId,
+            persistentPlay: await startPersistentPlay(
+                gameId,
+                param.persistentStart,
+            ),
+        };
     } catch (err) {
         console.warn(
             'failed to register content (pulisherId = "%s")',

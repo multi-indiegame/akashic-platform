@@ -14,10 +14,10 @@ import { getS3Client } from "./content-utils";
 import { logSafe } from "./log-safe";
 
 /**
- * 閉じた月の集計を凍結して置いておく。
+ * 閉じた月と、常時起動型のゲームで終えたサイクルの集計を凍結して置いておく。
  *
- * WHY: 生成は**その月のページが初めて開かれたとき**。 次からは S3 を返す。
- * 開かれないまま生レコードを消す時期が来た月は、manager-server が消す前に凍結させる。
+ * WHY: 生成は**その月・サイクルのページが初めて開かれたとき**。 次からは S3 を返す。
+ * 開かれないまま生レコードを消す時期が来たものは、manager-server が消す前に凍結させる。
  *
  * WHY: 凍結するのは集計済みの値と主体の鍵だけで、**表示名は入れない**。
  * 改名・退会・掲載の取りやめが、過去の月にも効くようにするため。
@@ -87,9 +87,9 @@ export interface ArchivedPlayTotal extends ArchivedAggregate {
     key: string;
 }
 
-export interface MonthlyArchive {
+/** 凍結した集計。月別とサイクル別で同じ形 */
+export interface ScoreArchive {
     gameId: number;
-    month: string;
     formatVersion: number;
     format: ScoreboardFormatDefinition;
     /**
@@ -102,6 +102,29 @@ export interface MonthlyArchive {
     /** 投稿者の設定で出すかが決まる。凍結の時点では絞らない */
     playTotals?: ArchivedPlayTotal[];
 }
+
+export interface MonthlyArchive extends ScoreArchive {
+    month: string;
+}
+
+export interface CycleArchive extends ScoreArchive {
+    playId: number;
+    /** ゲームの中でのサイクルの通し番号 */
+    number: number;
+}
+
+/**
+ * サイクルが終わってから凍結するまでの時間。それまでは生レコードから組み立てて返す。
+ *
+ * WHY: 名前の掲載への同意は、プレイが終わったあとに届いて反映されることがある。
+ * 終わってすぐに凍結すると、そのあとに反映された記録がサイクル別に載らない
+ */
+const CYCLE_FREEZE_DELAY_MS = 24 * 60 * 60 * 1000;
+
+/** 凍結する範囲 */
+type ArchiveScope =
+    | { kind: "month"; month: string }
+    | { kind: "cycle"; playId: number; endedAt: Date };
 
 /** `YYYY-MM` として妥当か */
 export function isValidMonth(month: string): boolean {
@@ -189,7 +212,7 @@ async function loadArchive(
     }
     // WHY: 一時的に読めなかっただけなら作り直さず例外にする。凍結後に反映された
     // 記録や掲載の取りやめが混ざった内容で、凍結済みの中身を上書きしてしまう
-    const stored = await readArchive(existing.s3Key);
+    const stored = await readArchive<MonthlyArchive>(existing.s3Key);
     if (stored !== "missing") {
         // WHY: builtAt を持つ前に凍結した分は、台帳を作った日時で代える。
         // 凍結と同じ処理の中で作っているので、ずれは書き込みにかかる時間だけ
@@ -215,12 +238,46 @@ async function buildArchive(
     gameId: number,
     month: string,
 ): Promise<{ archive: MonthlyArchive; stored: boolean } | null> {
-    const { from, to } = monthRange(month);
+    const collected = await collectArchive(gameId, { kind: "month", month });
+    if (!collected) {
+        return null;
+    }
+    const archive: MonthlyArchive = { ...collected, month };
+    return {
+        archive,
+        stored: await writeArchive(
+            gameId,
+            month,
+            archive.formatVersion,
+            archive,
+        ),
+    };
+}
+
+/**
+ * 範囲の中の記録を集計する。載せる情報が 1 つも無ければ null を返す
+ */
+async function collectArchive(
+    gameId: number,
+    scope: ArchiveScope,
+): Promise<ScoreArchive | null> {
+    // WHY: Prisma は undefined の条件を無視する。範囲に合う条件だけを効かせる
+    const endedAt =
+        scope.kind === "month"
+            ? {
+                  gte: monthRange(scope.month).from,
+                  lt: monthRange(scope.month).to,
+              }
+            : undefined;
+    const playId = scope.kind === "cycle" ? scope.playId : undefined;
     // WHY: 値を読む前の時点にする。読んでいる最中に作り直された主体も伏せる側に倒す
     const builtAt = new Date().toISOString();
-    // WHY: その月の終わりに有効だった版で固める。あとで投稿者が設定を変えても、
-    // 過去の月の見え方は変わらない
-    const format = await fetchFormatAt(gameId, to);
+    // WHY: その月の終わり・そのサイクルの終わりに有効だった版で固める。あとで
+    // 投稿者が設定を変えても、過去の月・サイクルの見え方は変わらない
+    const format = await fetchFormatAt(
+        gameId,
+        scope.kind === "month" ? monthRange(scope.month).to : scope.endedAt,
+    );
     // WHY: 前の月の記録が遅れて反映されうる。別々の時点で読むと、値とプレイ回数が
     // 食い違ったまま凍結されるので、同じ時点のデータで読む
     const { values, playValues, playCounts } = await prisma.$transaction(
@@ -229,7 +286,8 @@ async function buildArchive(
                 where: {
                     gameId,
                     subjectKey: { not: null },
-                    endedAt: { gte: from, lt: to },
+                    endedAt,
+                    record: playId === undefined ? undefined : { playId },
                 },
                 select: {
                     key: true,
@@ -246,8 +304,8 @@ async function buildArchive(
             playValues: await tx.scoreValue.findMany({
                 where: {
                     gameId,
-                    endedAt: { gte: from, lt: to },
-                    record: { playerId: null, excluded: false },
+                    endedAt,
+                    record: { playerId: null, excluded: false, playId },
                 },
                 select: {
                     key: true,
@@ -257,16 +315,20 @@ async function buildArchive(
                 },
                 orderBy: [{ endedAt: "asc" }, { id: "asc" }],
             }),
-            playCounts: await tx.scoreRecord.groupBy({
-                by: ["subjectKey"],
-                where: {
-                    gameId,
-                    // WHY: 歴代（ScorePlayCount）と揃え、サインイン利用者だけ数える
-                    subjectKey: { startsWith: "u:" },
-                    endedAt: { gte: from, lt: to },
-                },
-                _count: { _all: true },
-            }),
+            // WHY: 1 サイクルは 1 プレイなので、サイクル別ではプレイ回数を数えない
+            playCounts:
+                scope.kind === "month"
+                    ? await tx.scoreRecord.groupBy({
+                          by: ["subjectKey"],
+                          where: {
+                              gameId,
+                              // WHY: 歴代（ScorePlayCount）と揃え、サインイン利用者だけ数える
+                              subjectKey: { startsWith: "u:" },
+                              endedAt,
+                          },
+                          _count: { _all: true },
+                      })
+                    : [],
         }),
         { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
@@ -313,9 +375,8 @@ async function buildArchive(
         accumulate(total, value);
         playTotals.set(value.key, total);
     }
-    const archive: MonthlyArchive = {
+    return {
         gameId,
-        month,
         formatVersion: format.version,
         format,
         builtAt,
@@ -329,10 +390,6 @@ async function buildArchive(
             entries: topEntries(entries.get(key), fieldSetting(format, key)),
         })),
         playTotals: [...playTotals.values()],
-    };
-    return {
-        archive,
-        stored: await writeArchive(gameId, month, format.version, archive),
     };
 }
 
@@ -451,7 +508,9 @@ async function writeArchive(
     }
 }
 
-async function readArchive(key: string): Promise<MonthlyArchive | "missing"> {
+async function readArchive<T extends ScoreArchive>(
+    key: string,
+): Promise<T | "missing"> {
     try {
         const res = await getS3Client().send(
             new GetObjectCommand({
@@ -463,7 +522,7 @@ async function readArchive(key: string): Promise<MonthlyArchive | "missing"> {
         if (!body) {
             throw new Error("scoreboard archive has no body");
         }
-        return JSON.parse(body) as MonthlyArchive;
+        return JSON.parse(body) as T;
     } catch (err) {
         if (err instanceof NoSuchKey) {
             return "missing";
@@ -495,4 +554,176 @@ export async function listArchivedMonths(gameId: number): Promise<string[]> {
     return [...new Set([...archived, ...raw].map((row) => row.month))].sort(
         (a, b) => b.localeCompare(a),
     );
+}
+
+/** 統計ページに出す、選べるサイクル */
+export interface ArchivedCycle {
+    number: number;
+    startedAt: Date;
+    endedAt: Date;
+}
+
+/**
+ * 統計ページに出す、選べるサイクルの一覧（新しい順）
+ */
+export async function listCycles(gameId: number): Promise<ArchivedCycle[]> {
+    return await prisma.scoreCycle.findMany({
+        where: { gameId },
+        select: { number: true, startedAt: true, endedAt: true },
+        orderBy: { number: "desc" },
+    });
+}
+
+/**
+ * そのサイクルの集計を返す。終わってから {@link CYCLE_FREEZE_DELAY_MS} が経っていれば
+ * 凍結し、まだなら生レコードから組み立てるだけにする。
+ *
+ * 載せる情報が無いサイクルは null を返す。S3 から一時的に読めなかったときは例外を投げる。
+ */
+export async function fetchCycleArchive(
+    gameId: number,
+    number: number,
+): Promise<CycleArchive | null> {
+    const cycle = await prisma.scoreCycle.findUnique({
+        where: { gameId_number: { gameId, number } },
+        select: cycleSelect,
+    });
+    if (!cycle) {
+        return null;
+    }
+    return (await loadCycleArchive(cycle))?.archive ?? null;
+}
+
+/**
+ * その月に生レコードを持つサイクルを凍結し、まとめた結果を返す。結果の意味は
+ * {@link ensureMonthlyArchive} と同じで、1 つでも凍結できなければ `failed` にする。
+ *
+ * WHY: 生レコードは月ごとに消す。サイクルの記録も同じ時に消えるので、
+ * 月を消す前に、その月に終えたサイクルを凍結し終えておく
+ */
+export async function ensureCycleArchives(
+    gameId: number,
+    month: string,
+): Promise<"archived" | "empty" | "failed"> {
+    try {
+        const { from, to } = monthRange(month);
+        const plays = await prisma.scoreRecord.findMany({
+            where: { gameId, endedAt: { gte: from, lt: to } },
+            distinct: ["playId"],
+            select: { playId: true },
+        });
+        const cycles = await prisma.scoreCycle.findMany({
+            where: { gameId, playId: { in: plays.map((play) => play.playId) } },
+            select: cycleSelect,
+        });
+        let result: "archived" | "empty" | "failed" = "empty";
+        for (const cycle of cycles) {
+            const loaded = await loadCycleArchive(cycle);
+            if (!loaded) {
+                continue;
+            }
+            if (!loaded.stored) {
+                return "failed";
+            }
+            result = "archived";
+        }
+        return result;
+    } catch (err) {
+        console.warn(
+            "failed to ensure scoreboard cycle archives (gameId = %s, month = %s)",
+            logSafe(gameId),
+            logSafe(month),
+            err,
+        );
+        return "failed";
+    }
+}
+
+const cycleSelect = {
+    playId: true,
+    gameId: true,
+    number: true,
+    endedAt: true,
+    s3Key: true,
+} as const;
+
+interface CycleLedger {
+    playId: number;
+    gameId: number;
+    number: number;
+    endedAt: Date;
+    s3Key: string | null;
+}
+
+/** `stored` は、返した中身が S3 に置かれていることを表す */
+async function loadCycleArchive(
+    cycle: CycleLedger,
+): Promise<{ archive: CycleArchive; stored: boolean } | null> {
+    if (cycle.s3Key) {
+        // WHY: 一時的に読めなかっただけなら作り直さず例外にする。月別と同じ
+        const stored = await readArchive<CycleArchive>(cycle.s3Key);
+        if (stored !== "missing") {
+            return { archive: stored, stored: true };
+        }
+    }
+    const collected = await collectArchive(cycle.gameId, {
+        kind: "cycle",
+        playId: cycle.playId,
+        endedAt: cycle.endedAt,
+    });
+    if (!collected) {
+        if (cycle.s3Key) {
+            // WHY: S3 の実体がライフサイクルポリシーで先に消えうる
+            await prisma.scoreCycle.update({
+                where: { playId: cycle.playId },
+                data: { s3Key: null, formatVersion: null, archivedAt: null },
+            });
+        }
+        return null;
+    }
+    const archive: CycleArchive = {
+        ...collected,
+        playId: cycle.playId,
+        number: cycle.number,
+    };
+    if (Date.now() - cycle.endedAt.getTime() < CYCLE_FREEZE_DELAY_MS) {
+        return { archive, stored: false };
+    }
+    return { archive, stored: await writeCycleArchive(archive) };
+}
+
+function toCycleKey(gameId: number, playId: number): string {
+    return `${PREFIX}/${gameId}/cycle/${playId}.json`;
+}
+
+async function writeCycleArchive(archive: CycleArchive): Promise<boolean> {
+    const key = toCycleKey(archive.gameId, archive.playId);
+    try {
+        await getS3Client().send(
+            new PutObjectCommand({
+                Bucket: getArchiveBucket(),
+                Key: `${archiveKeyPrefix}${key}`,
+                Body: JSON.stringify(archive),
+                ContentType: "application/json",
+            }),
+        );
+        await prisma.scoreCycle.update({
+            where: { playId: archive.playId },
+            data: {
+                s3Key: key,
+                formatVersion: archive.formatVersion,
+                archivedAt: new Date(archive.builtAt),
+            },
+        });
+        return true;
+    } catch (err) {
+        // WHY: 凍結できなくても表示はできる。月別と同じく、次に開かれたときに作り直す
+        console.warn(
+            "failed to write scoreboard cycle archive (gameId = %s, playId = %s)",
+            logSafe(archive.gameId),
+            logSafe(archive.playId),
+            err,
+        );
+        return false;
+    }
 }

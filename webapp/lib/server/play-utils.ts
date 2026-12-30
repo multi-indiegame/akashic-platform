@@ -83,7 +83,7 @@ export async function fetchPlayRemaining(playId: number) {
         headers: withAkashicServerAuth(),
     });
     // 終了済みの場合と他のエラーを区別。
-    // 終了直後は DB isActive = true で、終了した部屋に関する問い合わせがくるため
+    // 終了直後は DB の status が ACTIVE のままで、終了した部屋に関する問い合わせがくるため
     if (res.status === 404) {
         return null;
     }
@@ -92,9 +92,10 @@ export async function fetchPlayRemaining(playId: number) {
             `akashic server /remaining responded error. (playId = "${playId}", detail = "${await res.text()}")`,
         );
     }
+    // 常時起動型の部屋には時間の制限がないので、どちらも返らない
     return (await res.json()) as {
-        remainingMs: number;
-        expiresAt: number;
+        remainingMs?: number;
+        expiresAt?: number;
     };
 }
 

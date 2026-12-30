@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@multi-indiegame/persist-schema";
-import { GameInfo, GAMELIST_LIMITS } from "@/lib/types";
+import { GameInfo, GAMELIST_LIMITS, PersistentPlayInfo } from "@/lib/types";
 import { publicContentBaseUrl } from "@/lib/server/akashic";
 import { fetchLicense } from "@/lib/server/game-info";
 import { getFavoriteList } from "@/lib/server/favorite";
@@ -37,26 +37,18 @@ export async function GET(req: NextRequest) {
           }
         : undefined;
 
-    const filtersUserId: Awaited<
-        NonNullable<Parameters<typeof prisma.game.findMany>[0]>["where"]
-    > = userId
-        ? {
-              publisherId: userId,
-          }
-        : undefined;
+    // 常時起動型のゲームは部屋を作らずに遊ぶため、部屋を作る画面の一覧からは外す
+    const roomOnly = req.nextUrl.searchParams.get("roomOnly") === "1";
+
+    const conditions = [
+        containsKeyword,
+        userId ? { publisherId: userId } : undefined,
+        roomOnly ? { persistent: false } : undefined,
+    ].filter((c) => c != null);
 
     const where: Awaited<
         NonNullable<Parameters<typeof prisma.game.findMany>[0]>["where"]
-    > =
-        containsKeyword && filtersUserId
-            ? {
-                  AND: [containsKeyword, filtersUserId],
-              }
-            : containsKeyword
-              ? containsKeyword
-              : filtersUserId
-                ? filtersUserId
-                : undefined;
+    > = conditions.length > 0 ? { AND: conditions } : undefined;
 
     const result = await prisma.game.findMany({
         take: limits,
@@ -71,6 +63,7 @@ export async function GET(req: NextRequest) {
             description: true,
             credit: true,
             streaming: true,
+            persistent: true,
             playCount: true,
             publisher: {
                 select: {
@@ -94,6 +87,31 @@ export async function GET(req: NextRequest) {
             createdAt: true,
         },
     });
+    const persistentGameIds = result
+        .filter((game) => game.persistent)
+        .map((game) => game.id);
+    const persistentPlays =
+        persistentGameIds.length > 0
+            ? await prisma.play.findMany({
+                  where: {
+                      content: { gameId: { in: persistentGameIds } },
+                      status: { in: ["ACTIVE", "PAUSED"] },
+                  },
+                  select: {
+                      id: true,
+                      status: true,
+                      content: { select: { gameId: true } },
+                  },
+              })
+            : [];
+    const persistentPlayOf = (
+        gameId: number,
+    ): PersistentPlayInfo | undefined => {
+        const play = persistentPlays.find((p) => p.content.gameId === gameId);
+        return play && play.status !== "CLOSED"
+            ? { id: play.id, status: play.status }
+            : undefined;
+    };
     const auth = await getAuth();
     const favoritedGameIds = new Set(
         await getFavoriteList(
@@ -111,6 +129,7 @@ export async function GET(req: NextRequest) {
                     description,
                     credit,
                     streaming,
+                    persistent,
                     playCount,
                     publisher,
                     versions,
@@ -133,6 +152,10 @@ export async function GET(req: NextRequest) {
                         contentId: versions[0].id,
                         isFavorited: favoritedGameIds.has(id),
                         hasScoreboard: hasScoreboard(versions[0]),
+                        persistent,
+                        persistentPlay: persistent
+                            ? persistentPlayOf(id)
+                            : undefined,
                         createdAt,
                         updatedAt: versions[0].updatedAt,
                     }) satisfies GameInfo,

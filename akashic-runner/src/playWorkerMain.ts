@@ -14,7 +14,8 @@ import {
 // メインスレッドが受け取った分だけを出力する
 installConsoleOverride({ echo: false });
 
-const { req, serverUrl, serverToken } = workerData as PlayWorkerData;
+const { req, serverUrl, serverToken, resumeOptions } =
+    workerData as PlayWorkerData;
 const port = parentPort!;
 const post = (message: FromPlayWorker) => port.postMessage(message);
 
@@ -24,15 +25,20 @@ setInterval(() => post({ type: "beat" }), BEAT_INTERVAL_MS);
 setInterval(() => outbox.flush(), OUTBOX_FLUSH_INTERVAL_MS);
 
 const control = new ControlClient(serverUrl, serverToken);
-const runner = new ExecRunner(req, {
-    fetchAsset: (url, encoding) =>
-        control.fetchAsset(req.playId, url, encoding),
-    reportPlayEnded: (reason, origin) =>
-        post({ type: "playEnded", reason, origin }),
-    logSink: { write: (line) => outbox.writeLog(line) },
-    scoreSink: req.scoreboard ? outbox : undefined,
-    teamSink: req.team ? outbox : undefined,
-});
+const runner = new ExecRunner(
+    req,
+    {
+        fetchAsset: (url, encoding) =>
+            control.fetchAsset(req.playId, url, encoding),
+        reportPlayEnded: (reason, origin) =>
+            post({ type: "playEnded", reason, origin }),
+        logSink: { write: (line) => outbox.writeLog(line) },
+        scoreSink: req.scoreboard ? outbox : undefined,
+        teamSink: req.team ? outbox : undefined,
+        persistentSink: req.persistentExternal ? outbox : undefined,
+    },
+    resumeOptions,
+);
 
 port.on("message", (message: ToPlayWorker) => {
     if (message.type === "stop") {
