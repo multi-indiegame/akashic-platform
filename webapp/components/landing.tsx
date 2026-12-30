@@ -25,6 +25,7 @@ import {
 } from "@mui/material";
 import {
     Add,
+    AllInclusive,
     Close,
     Lock,
     Login,
@@ -40,6 +41,7 @@ import { useAnonymousPlayList, usePlayList } from "@/lib/client/usePlayList";
 import { useLocalMutes } from "@/lib/client/useLocalMutes";
 import { UserInline } from "./user-inline";
 import { SignIn } from "./sign-in";
+import { persistentTagDescription } from "./persistent-tag";
 
 function SoftBreak({ xsOnly = false }: { xsOnly?: boolean }) {
     return (
@@ -283,6 +285,23 @@ function RoomTile({
                         spacing={0.5}
                         sx={{ position: "absolute", top: 4, right: 4 }}
                     >
+                        {play.persistent && (
+                            <Tooltip arrow title={persistentTagDescription}>
+                                <Box
+                                    sx={{
+                                        bgcolor: alpha(
+                                            theme.palette.background.default,
+                                            0.8,
+                                        ),
+                                        borderRadius: 1,
+                                        p: 0.25,
+                                        display: "flex",
+                                    }}
+                                >
+                                    <AllInclusive fontSize="small" />
+                                </Box>
+                            </Tooltip>
+                        )}
                         {play.isLimited && (
                             <Tooltip arrow title="入室の言葉が必要な部屋です">
                                 <Box

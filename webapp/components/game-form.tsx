@@ -42,12 +42,14 @@ import {
     messageKey,
     messages,
     persistentAkashicMode,
+    PersistentStartSetting,
     supportedExternalPlugins,
 } from "@/lib/types";
 import {
     checkGameJsonEnvironment,
     describeGameJsonEnvironmentError,
     describeGameJsonEnvironmentWarning,
+    isPersistentGameJson,
 } from "@/lib/share/game-json";
 import {
     ALWAYS_OPTIONAL_EXTERNALS,
@@ -63,6 +65,7 @@ import { useAuth } from "@/lib/client/useAuth";
 import { SignInAlert } from "./sign-in-alert";
 import { GameTermsAndConditions } from "./game-tac";
 import { GameDeleteDialog } from "./game-delete-dialog";
+import { PersistentRoomSettingFields } from "./persistent-play-panel";
 
 const VisuallyHiddenInput = styled("input")();
 
@@ -76,6 +79,8 @@ type GameFormProps = Partial<{
     streaming: boolean;
     externalLaunch: boolean;
     externals: ContentExternalInfo[];
+    /** 投稿済みのゲームが常時起動型か */
+    persistent: boolean;
 }>;
 
 function ExternalName({ name }: { name: string }) {
@@ -223,6 +228,7 @@ export function GameForm({
     streaming: initialStreaming,
     externalLaunch: initialExternalLaunch,
     externals: initialExternals,
+    persistent = false,
 }: GameFormProps) {
     const [user] = useAuth();
     const theme = useTheme();
@@ -242,6 +248,14 @@ export function GameForm({
         gameId == null ? [] : initialExternals?.map(({ name }) => name),
     );
     const [isReadingGameFile, setIsReadingGameFile] = useState(false);
+    const [isPersistentGameFile, setIsPersistentGameFile] = useState(false);
+    const [autoStart, setAutoStart] = useState(true);
+    const [roomSetting, setRoomSetting] = useState<PersistentStartSetting>({
+        playName: "",
+        requireSignIn: false,
+        chatEnabled: false,
+    });
+    const [switchPersistentPlay, setSwitchPersistentPlay] = useState(true);
     // ゲームデータを差し替えても、同じ名前のプラグインは申告を引き継ぐため名前で持つ
     const [requiredExternals, setRequiredExternals] = useState<string[]>(
         initialExternals
@@ -279,6 +293,7 @@ export function GameForm({
                 gameFileSelectionRef.current++;
                 setIsReadingGameFile(false);
                 setGameFile(undefined);
+                setIsPersistentGameFile(false);
                 setLicense(undefined);
                 setGameFileError(
                     `ゲームデータファイルは ${GAME_FILE_MAX_MB}MB 以下にしてください。`,
@@ -287,6 +302,7 @@ export function GameForm({
                 return;
             }
             setGameFile(file);
+            setIsPersistentGameFile(false);
             setIsReadingGameFile(true);
             const selection = ++gameFileSelectionRef.current;
             let error: string | undefined;
@@ -294,6 +310,7 @@ export function GameForm({
             let externals: string[] | undefined;
             let contentExternals: string[] | undefined;
             let licenseText: string | undefined;
+            let persistentGameJson = false;
             try {
                 const zip = await JSZip.loadAsync(await file.arrayBuffer());
                 const gameJsonFile = zip.file("game.json");
@@ -327,6 +344,7 @@ export function GameForm({
                             externals = unsupportedExternalKeys;
                         }
                         contentExternals = listContentExternals(gameJson);
+                        persistentGameJson = isPersistentGameJson(gameJson);
                         if (
                             !error &&
                             exceedsContentExternalLimits(contentExternals)
@@ -351,6 +369,7 @@ export function GameForm({
                 return;
             }
             setGameFileError(error);
+            setIsPersistentGameFile(!error && persistentGameJson);
             setGameJsonWarnings(warnings);
             setUnsupportedExternals(externals);
             if (contentExternals) {
@@ -520,15 +539,23 @@ export function GameForm({
                                             name,
                                         ),
                                 ),
+                                persistentStart:
+                                    isPersistentGameFile && autoStart
+                                        ? roomSetting
+                                        : undefined,
                             });
                         } catch (err) {
                             handleActionThrown(err);
                             return;
                         }
                         if (res.ok) {
-                            redirect(
-                                `/?${messageKey}=${messages.content.registerSuccessful}`,
-                            );
+                            const message =
+                                res.persistentPlay === "started"
+                                    ? messages.content.registerStarted
+                                    : res.persistentPlay === "failed"
+                                      ? messages.content.registerStartFailed
+                                      : messages.content.registerSuccessful;
+                            redirect(`/?${messageKey}=${message}`);
                         } else {
                             handleServerErr(res);
                         }
@@ -551,15 +578,23 @@ export function GameForm({
                                     externals?.includes(name) &&
                                     !ALWAYS_OPTIONAL_EXTERNALS.includes(name),
                             ),
+                            switchPersistentPlay:
+                                persistent &&
+                                !!gameFile &&
+                                switchPersistentPlay,
                         });
                     } catch (err) {
                         handleActionThrown(err);
                         return;
                     }
                     if (res.ok) {
-                        redirect(
-                            `/?${messageKey}=${messages.content.editSuccessful}`,
-                        );
+                        const message =
+                            res.persistentPlay === "started"
+                                ? messages.content.editRestarted
+                                : res.persistentPlay === "failed"
+                                  ? messages.content.editRestartFailed
+                                  : messages.content.editSuccessful;
+                        redirect(`/?${messageKey}=${message}`);
                     } else {
                         handleServerErr(res);
                     }
@@ -920,6 +955,76 @@ export function GameForm({
                                     )}
                                 </Stack>
                             </Box>
+                            {gameId == null &&
+                                gameFile &&
+                                isPersistentGameFile && (
+                                    <Box>
+                                        <Typography variant="h6" gutterBottom>
+                                            ゲームの起動
+                                        </Typography>
+                                        <FormControlLabel
+                                            sx={{ ml: 0 }}
+                                            control={
+                                                <Switch
+                                                    checked={autoStart}
+                                                    onChange={(event) =>
+                                                        setAutoStart(
+                                                            event.target
+                                                                .checked,
+                                                        )
+                                                    }
+                                                />
+                                            }
+                                            label="投稿後、自動で起動する"
+                                        />
+                                        <Typography
+                                            variant="body2"
+                                            color="textSecondary"
+                                        >
+                                            {autoStart
+                                                ? "投稿が終わると、ゲームを動かし始めます。プレイヤーはゲームのページから参加できます。動かし始めたあとに部屋名と部屋の設定を変えるには、最初からやり直す必要があり、それまでのゲームの状態は引き継がれません。"
+                                                : "投稿したあと、ゲームのページの「部屋の管理」から始めてください。"}
+                                        </Typography>
+                                        {autoStart && (
+                                            <Stack spacing={2} sx={{ mt: 2 }}>
+                                                <PersistentRoomSettingFields
+                                                    gameTitle={title}
+                                                    value={roomSetting}
+                                                    onChange={setRoomSetting}
+                                                />
+                                            </Stack>
+                                        )}
+                                    </Box>
+                                )}
+                            {gameId != null && persistent && gameFile && (
+                                <Box>
+                                    <Typography variant="h6" gutterBottom>
+                                        ゲームの起動
+                                    </Typography>
+                                    <FormControlLabel
+                                        sx={{ ml: 0 }}
+                                        control={
+                                            <Switch
+                                                checked={switchPersistentPlay}
+                                                onChange={(event) =>
+                                                    setSwitchPersistentPlay(
+                                                        event.target.checked,
+                                                    )
+                                                }
+                                            />
+                                        }
+                                        label="更新後、新しいバージョンで最初から動かす"
+                                    />
+                                    <Typography
+                                        variant="body2"
+                                        color="textSecondary"
+                                    >
+                                        {switchPersistentPlay
+                                            ? "今の部屋を終了し、新しいバージョンで最初から動かします。それまでのゲームの状態は引き継がれず、参加している人は切断されます。部屋名と部屋の設定は今の部屋から引き継ぎます。部屋がないときは、新しいバージョンで始めます。"
+                                            : "今の部屋は、今のバージョンのまま動き続けます。新しいバージョンにするには、ゲームのページの「部屋の管理」から最初からやり直してください。"}
+                                    </Typography>
+                                </Box>
+                            )}
                             <Box>
                                 <Typography variant="h6" gutterBottom>
                                     外部プラットフォームでの起動

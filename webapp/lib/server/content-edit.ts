@@ -34,10 +34,16 @@ import {
 import { isWriteBlocked } from "./drain-state";
 import { getSignedInUser } from "./auth";
 import { logSafe } from "./log-safe";
+import { requestPersistentPlay } from "./persistent-play-request";
 
 interface EditGameRequest extends Partial<GameForm> {
     gameId: number;
     contentId: number;
+    /**
+     * 常時起動型のゲームで、ゲームデータを差し替えたときに、今の部屋を閉じて
+     * 新しいバージョンで最初から動かすか
+     */
+    switchPersistentPlay?: boolean;
 }
 
 interface EditGameForm extends EditGameRequest {
@@ -313,14 +319,23 @@ export async function editContent(
                     });
                     await updateGameRecord(tx, param);
                 });
-                return {
-                    ok: true,
-                    contentId: newContentId,
-                };
             } catch (err) {
                 await deleteContentDir(newContentId);
                 throw err;
             }
+            if (!persistent || param.switchPersistentPlay !== true) {
+                return { ok: true, contentId: newContentId };
+            }
+            // WHY: 更新は済んでいるので、切り替えられなくても更新の失敗にはしない。
+            // 部屋の名前と設定は今の部屋から引き継ぐため、gameId だけを渡す
+            const res = await requestPersistentPlay("/persistent/restart", {
+                gameId: param.gameId,
+            });
+            return {
+                ok: true,
+                contentId: newContentId,
+                persistentPlay: res.ok ? "started" : "failed",
+            };
         } else {
             const required =
                 param.requiredExternals != null

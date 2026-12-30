@@ -88,6 +88,7 @@ export async function GET(req: NextRequest) {
                     game: {
                         select: {
                             title: true,
+                            persistent: true,
                         },
                     },
                     icon: true,
@@ -155,6 +156,7 @@ export async function GET(req: NextRequest) {
                     participants:
                         participants.find((p) => p.id === id)?.participants ??
                         0,
+                    persistent: content.game.persistent,
                     createdAt,
                 };
             }) satisfies AnonymousPlayInfo[],
@@ -193,6 +195,7 @@ export async function GET(req: NextRequest) {
                 },
                 participants:
                     participants.find((p) => p.id === id)?.participants ?? 0,
+                persistent: content.game.persistent,
                 createdAt,
             };
         }) satisfies PlayInfo[],

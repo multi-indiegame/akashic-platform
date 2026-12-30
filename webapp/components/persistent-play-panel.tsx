@@ -31,7 +31,11 @@ import {
     PlayArrow,
     RestartAlt,
 } from "@mui/icons-material";
-import { PersistentPauseReason, PersistentPlayDetail } from "@/lib/types";
+import {
+    PersistentPauseReason,
+    PersistentPlayDetail,
+    PersistentStartSetting,
+} from "@/lib/types";
 import { verticalButtonSx } from "@/lib/client/theme";
 import {
     persistentPlayKey,
@@ -64,7 +68,7 @@ function pauseReasonMessage(reason?: PersistentPauseReason): string {
         case "GAME_ERROR":
             return "ゲームでエラーが起きたか、メモリを使いすぎたため止まりました。";
         case "STALLED":
-            return "ゲームの進み具合が一定時間保存されなかったため止めました。";
+            return "ゲームの状態が一定時間保存されなかったため止めました。";
         case "STORAGE_DOWN":
         case "RUNNER_DOWN":
             return "サービスの不具合で止まりました。自動で再開します。";
@@ -103,12 +107,32 @@ function errorMessage(
 
 type DialogType = "start" | "restart" | "stop" | "delete";
 
+export function PersistentStatusChip({
+    play,
+}: {
+    play?: { status: "ACTIVE" | "PAUSED" };
+}) {
+    if (play?.status === "ACTIVE") {
+        return <Chip label="動作中" color="success" size="small" />;
+    }
+    if (play?.status === "PAUSED") {
+        return <Chip label="停止中" color="warning" size="small" />;
+    }
+    return <Chip label="未起動" size="small" />;
+}
+
 export function PersistentPlayPanel({
     gameId,
     gameTitle,
+    embedded = false,
+    onChanged,
 }: {
     gameId: number;
     gameTitle: string;
+    /** ダイアログの中に置くときは、カードで囲まない */
+    embedded?: boolean;
+    /** 操作のあとに呼ぶ。部屋の状態を持つほかの表示を読み直すのに使う */
+    onChanged?: () => void;
 }) {
     const theme = useTheme();
     const { mutate: globalMutate } = useSWRConfig();
@@ -127,6 +151,7 @@ export function PersistentPlayPanel({
                 setActionError(errorMessage(res));
             }
             await Promise.all([mutate(), globalMutate(`/api/game/${gameId}`)]);
+            onChanged?.();
         });
     }
 
@@ -153,9 +178,11 @@ export function PersistentPlayPanel({
         );
     }
 
+    const Frame = embedded ? Box : Card;
+    const Content = embedded ? Box : CardContent;
     return (
-        <Card>
-            <CardContent>
+        <Frame>
+            <Content>
                 <Stack spacing={2}>
                     <Stack
                         direction="row"
@@ -165,13 +192,7 @@ export function PersistentPlayPanel({
                         <Typography variant="h6" component="h2">
                             部屋の管理
                         </Typography>
-                        {play?.status === "ACTIVE" ? (
-                            <Chip label="動作中" color="success" size="small" />
-                        ) : play?.status === "PAUSED" ? (
-                            <Chip label="停止中" color="warning" size="small" />
-                        ) : (
-                            <Chip label="未起動" size="small" />
-                        )}
+                        <PersistentStatusChip play={play} />
                     </Stack>
                     {play ? (
                         <PlayDetail play={play} />
@@ -277,7 +298,7 @@ export function PersistentPlayPanel({
                         )}
                     </Box>
                 </Stack>
-            </CardContent>
+            </Content>
             <StartDialog
                 key={`${dialog}-${play?.id}`}
                 open={dialog === "start" || dialog === "restart"}
@@ -320,7 +341,7 @@ export function PersistentPlayPanel({
                     play && run(() => deletePersistentPlay({ playId: play.id }))
                 }
             />
-        </Card>
+        </Frame>
     );
 }
 
@@ -406,54 +427,18 @@ function StartDialog({
                 <Stack spacing={2} sx={{ mt: 1 }}>
                     {restart && (
                         <DialogContentText>
-                            今の部屋を終了し、最新のバージョンで最初から動かします。ここまでの進み具合は引き継がれません。参加している人は切断されます。
+                            今の部屋を終了し、最新のバージョンで最初から動かします。それまでのゲームの状態は引き継がれません。参加している人は切断されます。
                         </DialogContentText>
                     )}
-                    <TextField
-                        label="部屋名"
-                        placeholder={gameTitle}
-                        value={playName}
-                        onChange={(event) => setPlayName(event.target.value)}
-                        fullWidth
-                        slotProps={{
-                            htmlInput: {
-                                maxLength: 100,
-                            },
+                    <PersistentRoomSettingFields
+                        gameTitle={gameTitle}
+                        value={{ playName, requireSignIn, chatEnabled }}
+                        onChange={(next) => {
+                            setPlayName(next.playName);
+                            setRequireSignIn(next.requireSignIn);
+                            setChatEnabled(next.chatEnabled);
                         }}
-                        helperText="最大 100 文字。空のときはゲームのタイトルを使います"
                     />
-                    <Stack spacing={0.5}>
-                        <FormControlLabel
-                            control={
-                                <Switch
-                                    checked={requireSignIn}
-                                    onChange={(event) =>
-                                        setRequireSignIn(event.target.checked)
-                                    }
-                                />
-                            }
-                            label="ゲスト参加を禁止"
-                        />
-                        <Typography variant="body2" color="textSecondary">
-                            有効にすると、サインインしたユーザーのみ参加でき、ユーザー名が固定で表示されます。
-                        </Typography>
-                    </Stack>
-                    <Stack spacing={0.5}>
-                        <FormControlLabel
-                            control={
-                                <Switch
-                                    checked={chatEnabled}
-                                    onChange={(event) =>
-                                        setChatEnabled(event.target.checked)
-                                    }
-                                />
-                            }
-                            label="部屋チャットを有効にする"
-                        />
-                        <Typography variant="body2" color="textSecondary">
-                            有効にすると、部屋にいる人同士でコメントをやりとりできます。
-                        </Typography>
-                    </Stack>
                     {error && (
                         <Alert variant="outlined" severity="error">
                             {error}
@@ -483,6 +468,77 @@ function StartDialog({
                 </DialogActions>
             </DialogContent>
         </Dialog>
+    );
+}
+
+/**
+ * 常時起動型のゲームの部屋を始めるときに決める、部屋名と部屋の設定
+ */
+export function PersistentRoomSettingFields({
+    gameTitle,
+    value,
+    onChange,
+}: {
+    gameTitle: string;
+    value: PersistentStartSetting;
+    onChange: (value: PersistentStartSetting) => void;
+}) {
+    return (
+        <>
+            <TextField
+                label="部屋名"
+                placeholder={gameTitle}
+                value={value.playName}
+                onChange={(event) =>
+                    onChange({ ...value, playName: event.target.value })
+                }
+                fullWidth
+                slotProps={{
+                    htmlInput: {
+                        maxLength: 100,
+                    },
+                }}
+                helperText="最大 100 文字。空のときはゲームのタイトルを使います"
+            />
+            <Stack spacing={0.5}>
+                <FormControlLabel
+                    control={
+                        <Switch
+                            checked={value.requireSignIn}
+                            onChange={(event) =>
+                                onChange({
+                                    ...value,
+                                    requireSignIn: event.target.checked,
+                                })
+                            }
+                        />
+                    }
+                    label="ゲスト参加を禁止"
+                />
+                <Typography variant="body2" color="textSecondary">
+                    有効にすると、サインインしたユーザーのみ参加でき、ユーザー名が固定で表示されます。
+                </Typography>
+            </Stack>
+            <Stack spacing={0.5}>
+                <FormControlLabel
+                    control={
+                        <Switch
+                            checked={value.chatEnabled}
+                            onChange={(event) =>
+                                onChange({
+                                    ...value,
+                                    chatEnabled: event.target.checked,
+                                })
+                            }
+                        />
+                    }
+                    label="部屋チャットを有効にする"
+                />
+                <Typography variant="body2" color="textSecondary">
+                    有効にすると、部屋にいる人同士でコメントをやりとりできます。
+                </Typography>
+            </Stack>
+        </>
     );
 }
 

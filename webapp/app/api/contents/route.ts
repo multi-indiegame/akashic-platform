@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@multi-indiegame/persist-schema";
-import { GameInfo, GAMELIST_LIMITS } from "@/lib/types";
+import { GameInfo, GAMELIST_LIMITS, PersistentPlayInfo } from "@/lib/types";
 import { publicContentBaseUrl } from "@/lib/server/akashic";
 import { fetchLicense } from "@/lib/server/game-info";
 import { getFavoriteList } from "@/lib/server/favorite";
@@ -87,6 +87,31 @@ export async function GET(req: NextRequest) {
             createdAt: true,
         },
     });
+    const persistentGameIds = result
+        .filter((game) => game.persistent)
+        .map((game) => game.id);
+    const persistentPlays =
+        persistentGameIds.length > 0
+            ? await prisma.play.findMany({
+                  where: {
+                      content: { gameId: { in: persistentGameIds } },
+                      status: { in: ["ACTIVE", "PAUSED"] },
+                  },
+                  select: {
+                      id: true,
+                      status: true,
+                      content: { select: { gameId: true } },
+                  },
+              })
+            : [];
+    const persistentPlayOf = (
+        gameId: number,
+    ): PersistentPlayInfo | undefined => {
+        const play = persistentPlays.find((p) => p.content.gameId === gameId);
+        return play && play.status !== "CLOSED"
+            ? { id: play.id, status: play.status }
+            : undefined;
+    };
     const auth = await getAuth();
     const favoritedGameIds = new Set(
         await getFavoriteList(
@@ -128,6 +153,9 @@ export async function GET(req: NextRequest) {
                         isFavorited: favoritedGameIds.has(id),
                         hasScoreboard: hasScoreboard(versions[0]),
                         persistent,
+                        persistentPlay: persistent
+                            ? persistentPlayOf(id)
+                            : undefined,
                         createdAt,
                         updatedAt: versions[0].updatedAt,
                     }) satisfies GameInfo,

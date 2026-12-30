@@ -25,7 +25,10 @@ export function useGameList(
         }
         return `/api/contents?${query.toString()}`;
     }
-    const { isLoading, data, size, setSize } = useSWRInfinite(getKey, fetcher);
+    const { isLoading, data, size, setSize, mutate } = useSWRInfinite(
+        getKey,
+        fetcher,
+    );
     const isEmpty = data?.[0].length === 0;
     const isEnd = !!data && data[data.length - 1].length < GAMELIST_LIMITS;
 
@@ -36,5 +39,8 @@ export function useGameList(
         setPage: setSize,
         isEmpty,
         isEnd,
+        reload: async () => {
+            await mutate();
+        },
     };
 }

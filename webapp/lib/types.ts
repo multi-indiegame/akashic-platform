@@ -55,7 +55,7 @@ export interface GameInfo {
     hasScoreboard: boolean;
     /** 常時起動型のゲームか。部屋は作れず、ゲームごとに 1 つの部屋に参加する */
     persistent: boolean;
-    /** 常時起動型のゲームの、動いているか止めてある部屋。ゲーム詳細でのみ設定される */
+    /** 常時起動型のゲームの、動いているか止めてある部屋 */
     persistentPlay?: PersistentPlayInfo;
     /** 外部プラットフォームでの起動を許可しているか。ゲーム詳細でのみ設定される */
     externalLaunch?: boolean;
@@ -130,6 +130,8 @@ export interface PlayInfo {
         anonKey?: string;
     };
     participants: number;
+    /** 常時起動型のゲームの部屋か */
+    persistent: boolean;
     createdAt: Date;
 }
 
@@ -574,7 +576,20 @@ export type ContentErrorResponse =
       }
     | ({ ok: false } & GameJsonEnvironmentError);
 export type ContentResponse =
-    { ok: true; contentId: number } | ContentErrorResponse;
+    | {
+          ok: true;
+          contentId: number;
+          /** 常時起動型のゲームを、投稿・更新に続けて動かしたか */
+          persistentPlay?: "started" | "failed";
+      }
+    | ContentErrorResponse;
+
+/** 常時起動型のゲームを投稿したあと、続けて動かすときの部屋の設定 */
+export interface PersistentStartSetting {
+    playName: string;
+    requireSignIn: boolean;
+    chatEnabled: boolean;
+}
 
 const deleteGameErrReasons = [
     "InvalidParams",
@@ -966,7 +981,11 @@ export const messageKey = "message";
 export const messages = {
     content: {
         registerSuccessful: "registerContentSuccessful",
+        registerStarted: "registerContentStarted",
+        registerStartFailed: "registerContentStartFailed",
         editSuccessful: "editContentSuccessful",
+        editRestarted: "editContentRestarted",
+        editRestartFailed: "editContentRestartFailed",
         deleteSuccessful: "deleteContentSuccessful",
     },
     play: {

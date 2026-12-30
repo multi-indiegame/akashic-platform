@@ -25,6 +25,8 @@ import { GameInfo } from "@/lib/types";
 import { verticalButtonSx } from "@/lib/client/theme";
 import { GameDescription } from "./text-with-links";
 import { FavoriteButton } from "./favorite-button";
+import { PersistentTag } from "./persistent-tag";
+import { PersistentStatusChip } from "./persistent-play-panel";
 
 export function GameActions({
     isTable,
@@ -45,6 +47,27 @@ export function GameActions({
             }
         >
             {children}
+        </Stack>
+    );
+}
+
+/**
+ * 常時起動型のゲームであることと、投稿者本人には部屋の状態を示す
+ */
+function PersistentLabels({ game }: { game: GameInfo }) {
+    const [user] = useAuth();
+    if (!game.persistent) {
+        return null;
+    }
+    const isPublisher =
+        user?.authType === "oauth" && user.id === game.publisher.id;
+    return (
+        <Stack
+            direction="row"
+            sx={{ alignItems: "center", flexWrap: "wrap", columnGap: 1.5 }}
+        >
+            <PersistentTag />
+            {isPublisher && <PersistentStatusChip play={game.persistentPlay} />}
         </Stack>
     );
 }
@@ -102,6 +125,7 @@ function GameTableCells({
                     />
                     <Stack spacing={1}>
                         <Typography variant="body1">{game.title}</Typography>
+                        <PersistentLabels game={game} />
                         <GameDescription
                             description={game.description}
                             gameId={game.contentId}
@@ -232,6 +256,7 @@ export function GameListTable({
                                                     size="medium"
                                                 />
                                             </Stack>
+                                            <PersistentLabels game={game} />
                                             <GameDescription
                                                 description={game.description}
                                                 gameId={game.contentId}
